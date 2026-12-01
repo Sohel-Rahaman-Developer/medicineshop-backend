@@ -106,11 +106,14 @@ const shopSchema = new Schema(
     demo: { type: Boolean },
     /** v1.25: a branch — its own stock, bills and plan; this is the main shop it was opened from. */
     mainShopId: { type: Schema.Types.ObjectId, ref: 'Shop' },
+    /** Anyone's last request in this shop, so the admin list can sort and filter by it. */
+    lastActiveAt: { type: Date, default: Date.now },
   },
   { timestamps: true, versionKey: 'version', optimisticConcurrency: true },
 );
 
 shopSchema.index({ gstin: 1 }, { sparse: true });
+shopSchema.index({ lastActiveAt: -1, _id: -1 });
 shopSchema.index({ mainShopId: 1 }, { partialFilterExpression: { mainShopId: { $type: 'objectId' } } });
 shopSchema.index({ referralCode: 1 }, { unique: true, partialFilterExpression: { referralCode: { $type: 'string' } } });
 shopSchema.index({ publicCode: 1 }, { unique: true, partialFilterExpression: { publicCode: { $type: 'string' } } });

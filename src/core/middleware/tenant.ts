@@ -12,6 +12,8 @@ import { env } from '../../config/env';
 import { platform } from '../../modules/admin/platform';
 import { MODULE_NAMES, type Feature, type PlanModule } from '../../modules/subscription/features';
 import { featuresOf, packageOfPlan } from '../../modules/subscription/plan-access';
+import { touch } from '../../modules/activity/activity.service';
+import { areaOf } from '../../modules/activity/areas';
 
 export interface TenantContext {
   shopId: Types.ObjectId;
@@ -38,7 +40,6 @@ declare global {
   }
 }
 
-const ACTIVE_TOUCH_MS = 5 * 60 * 1000;
 const SAFE = new Set(['GET', 'HEAD', 'OPTIONS']);
 
 /** One person's view of one shop: active membership, role, grants and the plan. Background jobs use it too (B6). */
@@ -104,11 +105,7 @@ export const shopAuth: RequestHandler = (req, _res, next) => {
     }
     req.tenant = ctx;
 
-    if (!membership.lastActiveAt || Date.now() - membership.lastActiveAt.getTime() > ACTIVE_TOUCH_MS) {
-      MembershipModel.updateOne({ shopId: ctx.shopId, _id: membership._id }, { $set: { lastActiveAt: new Date() } })
-        .exec()
-        .catch(() => undefined);
-    }
+    touch(ctx.shopId, membership, areaOf(`${req.baseUrl}${req.path}`.slice(env.API_PREFIX.length)));
   })().then(() => {
     next();
   }, next);

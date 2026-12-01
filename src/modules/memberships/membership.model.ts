@@ -21,6 +21,9 @@ const membershipSchema = new Schema(
     removedAt: { type: Date },
     removedBy: { type: Schema.Types.ObjectId, ref: 'User' },
     lastActiveAt: { type: Date },
+    /** The part of the app last opened here ("Billing") and when, for the admin's shop page. */
+    lastArea: { type: String },
+    lastAreaAt: { type: Date },
   },
   { timestamps: true, versionKey: 'version', optimisticConcurrency: true, minimize: false },
 );

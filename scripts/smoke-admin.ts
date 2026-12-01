@@ -1,5 +1,6 @@
 // B9a checks: email code + TOTP, admin and shop sessions never mix, roles, every action needs a reason and is audited twice.
 import { check, crash, finish, section, startHarness, type Res, unzip } from './lib/harness';
+import { Types } from 'mongoose';
 
 // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-parameters -- test helper: the caller names the shape
 const data = <T>(r: Res) => r.json.data as T;
@@ -96,6 +97,57 @@ async function main() {
   check('viewer reads shops but can’t add days → 403', (await vee.get('/admin/shops')).status === 200 && (await vee.post(`/admin/shops/${shopId}/extend`, { days: 1, reason: 'trying it out' })).status === 403);
   check('support adds days, can’t see payments or record money → 403', (await sara.post(`/admin/shops/${shopId}/extend`, { days: 1, reason: 'support fix' })).status === 200 && (await sara.get('/admin/payments')).status === 403 && (await sara.post('/admin/payments/manual', { shopId, planCode: 'monthly', reference: 'UTR123', reason: 'bank transfer' })).status === 403);
   check('only super changes plans, settings and the team', (await amit.put('/admin/packages', { packages: [], plans: [], reason: 'x'.repeat(6) })).status === 403 && (await sara.get('/admin/team')).status === 403);
+
+  section('5b. Who used the shop, when and where — never what was in it');
+  const { MembershipModel } = await import('../src/modules/memberships/membership.model.js');
+  const { ShopModel } = await import('../src/modules/shops/shop.model.js');
+  const { UserModel } = await import('../src/modules/user/user.model.js');
+  const { SignInModel, UsageDayModel } = await import('../src/modules/activity/activity.model.js');
+  const { backfillActivity } = await import('../src/modules/activity/activity.service.js');
+  const settle = () => new Promise((r) => setTimeout(r, 400));
+  const ANDROID = 'Mozilla/5.0 (Linux; Android 14; SM-A546E) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
+  await h.seedOtp('rohit@adm1.test', '246810');
+  const phone = h.client();
+  const again = await phone.raw('POST', '/auth/otp/verify', { email: 'rohit@adm1.test', otp: '246810' }, { 'user-agent': ANDROID, 'x-csrf-token': await phone.loadCsrf() });
+  check('the owner signs in a second time, from a phone', again.status === 200, code(again));
+  const ownerUser = await UserModel.findOne({ email: 'rohit@adm1.test' }).lean();
+  check('every email-code sign-in is counted (2)', ownerUser?.signIns === 2, String(ownerUser?.signIns));
+  const back = () => MembershipModel.updateOne({ shopId: new Types.ObjectId(shopId), userId: ownerUser?._id }, { $set: { lastAreaAt: new Date(Date.now() - 2 * 60_000), lastActiveAt: new Date(Date.now() - 6 * 60_000) } });
+  await back();
+  await owner.get('/products');
+  await settle();
+  await back();
+  await owner.get('/notifications');
+  await settle();
+  const act = await root.get(`/admin/shops/${shopId}/activity`);
+  const a = data<{ signIns: { total: number; last30: number }; activeDays30: number; usage30: { area: string; days: number }[]; people: { email: string; signIns: number; lastArea: string | null; device: string | null; ip: string | null }[]; history: { at: string; device: string; ip: string | null }[]; ipShown: boolean }>(act);
+  const me = a.people.find((p) => p.email === 'rohit@adm1.test');
+  check('activity → the owner with 2 sign-ins and the phone as last device', act.status === 200 && me?.signIns === 2 && me.device === 'Chrome · Android', JSON.stringify(me));
+  check('last area is Products — a polled bell (notifications) does not move it', me?.lastArea === 'Products', String(me?.lastArea));
+  check('30 days: one active day, Staff and Products each on it', a.activeDays30 === 1 && ['Staff', 'Products'].every((x) => a.usage30.some((u) => u.area === x && u.days === 1)), JSON.stringify(a.usage30));
+  check('history newest first, with IP for a super admin', a.history.length === 2 && a.history[0]?.device === 'Chrome · Android' && Boolean(a.history[0].ip) && a.ipShown && a.signIns.last30 === 2);
+  check('no bills, stock or customers in it', !/"(sales|products|customers|stock|bills)"\s*:/.test(act.text));
+  const va = data<{ history: { ip: string | null }[]; people: { ip: string | null }[]; ipShown: boolean }>(await vee.get(`/admin/shops/${shopId}/activity`));
+  check('a viewer sees the same times and devices, never an IP', !va.ipShown && va.history.length === 2 && va.history.every((x) => x.ip === null) && va.people.every((x) => x.ip === null));
+  const ids = async (query: string) => data<{ id: string }[]>(await root.get(`/admin/shops?${query}`)).map((s) => s.id);
+  check('list: used today → in; idle 7+ days → out', (await ids('seen=today')).includes(shopId) && !(await ids('seen=idle7')).includes(shopId));
+  await ShopModel.updateOne({ _id: shopId }, { $set: { lastActiveAt: new Date(Date.now() - 10 * DAY) } });
+  const mina = await h.signIn('mina@adm1.test');
+  const minaShop = data<{ id: string }>(await mina.post('/shops', shopBody('Mina Medical Hall'))).id;
+  await ShopModel.updateOne({ _id: minaShop }, { $set: { lastActiveAt: new Date(Date.now() - 20 * DAY) } });
+  check('ten quiet days → idle 7+ in, idle 30+ out', (await ids('seen=idle7')).includes(shopId) && !(await ids('seen=idle30')).includes(shopId));
+  const byNew = await ids('sort=new');
+  const byActive = await ids('sort=active');
+  check('newest first puts the later shop on top; last active puts the one used 10 days ago above the one used 20 days ago', byNew.indexOf(minaShop) < byNew.indexOf(shopId) && byActive.indexOf(shopId) < byActive.indexOf(minaShop), JSON.stringify({ byNew, byActive }));
+  check('a bad filter → 422', (await root.get('/admin/shops?seen=never')).status === 422);
+  await SignInModel.deleteMany({});
+  await UserModel.updateOne({ _id: ownerUser?._id }, { $set: { signIns: 0 } });
+  await ShopModel.updateOne({ _id: shopId }, { $unset: { lastActiveAt: 1 } });
+  await backfillActivity();
+  const twice = await backfillActivity();
+  const shopAfter = await ShopModel.findById(shopId).select('lastActiveAt').lean();
+  check('backfill from kept sessions: log and count come back, run twice → no copies', (await SignInModel.countDocuments({ userId: ownerUser?._id })) === 2 && (await UserModel.findById(ownerUser?._id).lean())?.signIns === 2 && twice.users === 0 && Boolean(shopAfter?.lastActiveAt), JSON.stringify({ log: await SignInModel.countDocuments({ userId: ownerUser?._id }), count: (await UserModel.findById(ownerUser?._id).lean())?.signIns, twice, shopAfter }));
+  check('usage days are kept per shop and day', (await UsageDayModel.countDocuments({ shopId })) === 1);
 
   section('6. Money taken by hand (accounts)');
   const man = await amit.post('/admin/payments/manual', { shopId, planCode: 'monthly', reference: 'UTR998877', reason: 'Bank transfer received' });

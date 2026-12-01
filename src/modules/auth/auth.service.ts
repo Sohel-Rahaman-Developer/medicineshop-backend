@@ -8,6 +8,7 @@ import { otpEmail, sessionRevokedEmail } from '../../services/email-templates';
 import type { Lang } from '../../core/lang';
 import { signal } from '../../services/monitor';
 import { compareOtp, generateNumericOtp, hashOtp, sha256 } from '../../utils/crypto';
+import { recordSignIn } from '../activity/activity.service';
 import { MembershipModel } from '../memberships/membership.model';
 import { UserModel, type UserDoc } from '../user/user.model';
 import { demoFailed, demoSignedIn, demoToken } from '../demo/demo.login';
@@ -146,6 +147,7 @@ async function verify(email: string, otp: string, ctx: RequestContext & { rememb
     { email },
     {
       $set: { lastLoginAt: now, ...(isNewUser ? { emailVerifiedAt: now } : {}) },
+      $inc: { signIns: 1 },
       $setOnInsert: { email, name: '' },
     },
     { returnDocument: 'after', upsert: true, setDefaultsOnInsert: true },
@@ -159,6 +161,9 @@ async function verify(email: string, otp: string, ctx: RequestContext & { rememb
   };
 
   const tokens = await issueNewSession(user._id, sessionCtx);
+  await recordSignIn(user._id, ctx, now).catch((err: unknown) => {
+    logger.error({ err }, 'Sign-in log write failed');
+  });
 
   logger.info({ userId: user.id, isNewUser }, 'Login successful');
 

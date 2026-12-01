@@ -35,6 +35,14 @@ async function main() {
       const owner = await h.signIn(`owner.${b.email}`);
       const r = await owner.post('/shops', { owner: { name: 'Shop Owner', phone: '98300 41122' }, shop: { name: b.shopName, address: { line1: '14B Park Street', city: 'Kolkata', state: 'West Bengal', pincode: '700016' }, phone: '033 2229 4410', drugLicenseNumber: 'WB/KOL/RLF20B/2021/0418', drugLicenseExpiry: '2031-03', pricingMode: 'MRP_INCLUSIVE' }, termsVersion: '2026-11', agree: true });
       if (r.status !== 201) throw new Error(`shop: ${String(r.status)} ${r.text}`);
+      // D116: a month of use, so the admin's activity card has bars to draw.
+      const { UsageDayModel } = await import('../src/modules/activity/activity.model.js');
+      const { MembershipModel } = await import('../src/modules/memberships/membership.model.js');
+      const shopId = new Types.ObjectId((r.json.data as { id: string }).id);
+      const DAY = 86_400_000;
+      const areas = (d: number) => ['Billing', ...(d % 3 === 0 ? ['Purchases'] : []), ...(d % 7 === 0 ? ['Stock'] : [])];
+      await UsageDayModel.insertMany(Array.from({ length: 12 }, (_, i) => ({ shopId, day: new Date(Date.now() - (i + 1) * DAY + 5.5 * 3_600_000).toISOString().slice(0, 10), areas: areas(i + 1), at: new Date(Date.now() - (i + 1) * DAY) })));
+      await MembershipModel.updateOne({ shopId, designation: 'Owner' }, { $set: { lastArea: 'Billing', lastAreaAt: new Date(Date.now() - 12 * 60_000) } });
     }
   };
 

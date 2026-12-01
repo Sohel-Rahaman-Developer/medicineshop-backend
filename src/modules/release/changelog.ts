@@ -10,6 +10,22 @@ export interface ReleaseNote {
 
 export const CHANGELOG: ReleaseNote[] = [
   {
+    version: '1.66.0',
+    date: '2026-12-01',
+    title: 'Admin sees who used each shop, when, from what, and which parts',
+    shop: ['Behind the scenes: safety update to the web framework (Next.js 16.4.6). Nothing changes on your screens.'],
+    admin: [
+      'Shop page: a new Sign-ins and use card — signed up, last online, sign-ins (all time and last 30 days), days used out of 30; each person with last online, the part of the app they were last in, sign-in count, last sign-in, device and IP; the parts used over 30 days; the last 20 sign-ins.',
+      'IP addresses are shown to Super admin and Support only; Accounts and Viewer see times and devices.',
+      'Shops list: filter by Last online (Today, Not in 7+ days, Not in 30+ days), order by Last online first; each row says how long ago the shop was online.',
+      'Only times, devices and part names are kept — never what was in a bill, stock or customer.',
+    ],
+    api: [
+      'GET /admin/shops/:id/activity. GET /admin/shops takes sort=new|active and seen=today|idle7|idle30.',
+      'Every email-code sign-in is logged (kept one year) and counted on the user; at first start, the count and log are filled from the sessions still kept (up to 180 days).',
+    ],
+  },
+  {
     version: '1.65.0',
     date: '2026-11-16',
     title: 'Old udhaar at the counter: see it, see its bills, take it with the bill',

@@ -5,6 +5,7 @@ import { validate } from '../../core/middleware/validate';
 import { fetched, sent } from '../../core/response';
 import { LIMIT, idParams, objectId } from '../../core/zod';
 import { ADMIN_ROLES } from './admin.model';
+import { shopActivity } from '../activity/activity.service';
 import { adminOf, clearPin, lockNow, meOf, requestCode, requireAdmin, requireAdminRole, setPin, signOut, unlock, verifyCode, verifyTotp } from './admin-auth';
 import { adminCodeLimiters, otpVerifyLimiter } from '../../core/middleware/rate-limit';
 import { AdminAuditModel } from './admin.model';
@@ -47,7 +48,7 @@ import { prices as webPrices } from '../webaddress/web-address.service';
 const email = z.email('Enter a valid email').max(160);
 /** SECURITY §6 (B9): an admin action without a reason is refused. */
 const reason = z.string().trim().min(5, 'Say why (5 letters at least)').max(300);
-const listQuery = z.object({ q: z.string().trim().max(80).optional(), status: z.enum(['trial', 'active', 'grace', 'expired', 'cancelled', 'suspended']).optional(), cursor: z.string().max(400).optional(), limit: LIMIT }).strict();
+const listQuery = z.object({ q: z.string().trim().max(80).optional(), status: z.enum(['trial', 'active', 'grace', 'expired', 'cancelled', 'suspended']).optional(), sort: z.enum(['new', 'active']).optional(), seen: z.enum(['today', 'idle7', 'idle30']).optional(), cursor: z.string().max(400).optional(), limit: LIMIT }).strict();
 const payQuery = z.object({ status: z.enum(['paid', 'failed']).optional(), cursor: z.string().max(400).optional(), limit: LIMIT }).strict();
 // D113: the package carries what it opens and its users; each plan its price before GST (whole rupees) and its days.
 const packageSchema = z.object({ tier: z.enum(TIERS), name: z.string().trim().min(2).max(20), maxUsers: z.number().int().min(1).max(200), features: z.array(z.enum(FEATURES)).max(FEATURES.length).refine((f) => new Set(f).size === f.length, 'Each feature once') }).strict();
@@ -100,8 +101,10 @@ adminRouter.delete('/me/pin', asyncHandler(async (req: Request, res: Response) =
   sent(res, await meOf(a.id), 'PIN removed');
 }));
 adminRouter.get('/overview', asyncHandler(async (_req: Request, res: Response) => { fetched(res, await svc.overview()); }));
-adminRouter.get('/shops', validate({ query: listQuery }), asyncHandler(async (req: Request, res: Response) => { const r = await svc.shops(req.query as unknown as { q?: string; status?: string; cursor?: string; limit: number }); fetched(res, r.items, r.meta); }));
+adminRouter.get('/shops', validate({ query: listQuery }), asyncHandler(async (req: Request, res: Response) => { const r = await svc.shops(req.query as unknown as Parameters<typeof svc.shops>[0]); fetched(res, r.items, r.meta); }));
 adminRouter.get('/shops/:id', validate({ params: idParams }), asyncHandler(async (req: Request, res: Response) => { fetched(res, await svc.shop((req.params as { id: string }).id)); }));
+// IP only for the roles that act on shops; everyone else sees times, devices and areas.
+adminRouter.get('/shops/:id/activity', validate({ params: idParams }), asyncHandler(async (req: Request, res: Response) => { const role = adminOf(req).role; fetched(res, await shopActivity((req.params as { id: string }).id, role === 'super' || role === 'support')); }));
 adminRouter.post('/shops/:id/status', shopsRole, validate({ params: idParams, body: z.object({ status: z.enum(['active', 'suspended']), reason }).strict() }), asyncHandler(async (req: Request, res: Response) => { const b = req.body as { status: 'active' | 'suspended'; reason: string }; await svc.setStatus(adminOf(req), (req.params as { id: string }).id, b.status, b.reason, req.ip); sent(res, await svc.shop((req.params as { id: string }).id), b.status === 'suspended' ? 'Shop suspended' : 'Shop turned back on'); }));
 adminRouter.post('/shops/:id/extend', shopsRole, validate({ params: idParams, body: z.object({ days: z.number().int().min(1).max(60), reason }).strict() }), asyncHandler(async (req: Request, res: Response) => { const b = req.body as { days: number; reason: string }; await svc.extend(adminOf(req), (req.params as { id: string }).id, b.days, b.reason, req.ip); sent(res, await svc.shop((req.params as { id: string }).id), `${String(b.days)} days added`); }));
 

@@ -2,6 +2,7 @@ import { Types } from 'mongoose';
 import { afterCursor, page, sortOf } from '../../core/cursor';
 import { AppError } from '../../core/errors';
 import { inr } from '../../utils/money';
+import { istDayStart } from '../../utils/date';
 import { env } from '../../config/env';
 import { audit } from '../audit/audit.model';
 import { MembershipModel } from '../memberships/membership.model';
@@ -74,14 +75,16 @@ export async function overview(now = new Date()) {
   };
 }
 
-export async function shops(q: { q?: string; status?: string; cursor?: string; limit: number }, now = new Date()) {
-  const sort = { field: 'createdAt', dir: -1 } as const;
+export async function shops(q: { q?: string; status?: string; sort?: 'new' | 'active'; seen?: 'today' | 'idle7' | 'idle30'; cursor?: string; limit: number }, now = new Date()) {
+  const sort = { field: q.sort === 'active' ? 'lastActiveAt' : 'createdAt', dir: -1 } as const;
   const filter: Record<string, unknown> = {};
+  if (q.seen === 'today') filter.lastActiveAt = { $gte: istDayStart(now) };
+  else if (q.seen) filter.lastActiveAt = { $lt: new Date(now.getTime() - (q.seen === 'idle7' ? 7 : 30) * DAY) };
   // D80: a referral code finds its shop too.
   if (q.q) filter.$and = [{ $or: [{ name: { $regex: q.q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), $options: 'i' } }, { referralCode: normCode(q.q) }] }];
   if (q.status === 'suspended') filter.status = 'suspended';
-  const rows = await ShopModel.find({ ...filter, ...afterCursor(q.cursor, sort) }).sort(sortOf(sort)).limit(q.limit + 1).select('name address phone ownerUserId drugLicenseNumber drugLicenseExpiry status createdAt demo mainShopId').lean<{ _id: Types.ObjectId; mainShopId?: Types.ObjectId; name: string; address?: { city?: string }; phone?: string; ownerUserId: Types.ObjectId; drugLicenseNumber: string; drugLicenseExpiry: Date; status: string; createdAt: Date; demo?: boolean }[]>();
-  const { items, meta } = page(rows, q.limit, (r) => r.createdAt);
+  const rows = await ShopModel.find({ ...filter, ...afterCursor(q.cursor, sort) }).sort(sortOf(sort)).limit(q.limit + 1).select('name address phone ownerUserId drugLicenseNumber drugLicenseExpiry status createdAt lastActiveAt demo mainShopId').lean<{ _id: Types.ObjectId; mainShopId?: Types.ObjectId; name: string; address?: { city?: string }; phone?: string; ownerUserId: Types.ObjectId; drugLicenseNumber: string; drugLicenseExpiry: Date; status: string; createdAt: Date; lastActiveAt?: Date; demo?: boolean }[]>();
+  const { items, meta } = page(rows, q.limit, (r) => (q.sort === 'active' ? (r.lastActiveAt ?? r.createdAt) : r.createdAt));
   const ids = items.map((s) => s._id);
   const [subs, owners, users, mains] = await Promise.all([
     SubscriptionModel.find({ shopId: { $in: ids } }).select('shopId status planCode endDate maxUsers').lean(),
@@ -99,7 +102,7 @@ export async function shops(q: { q?: string; status?: string; cursor?: string; l
       owner: { name: o?.name ?? '', email: o?.email ?? '' },
       drugLicense: { number: s.drugLicenseNumber, expiry: s.drugLicenseExpiry, expired: ((s.drugLicenseExpiry as Date | null | undefined)?.getTime() ?? Infinity) < now.getTime() },
       plan: sub ? { status: statusAt(sub, now), planCode: sub.planCode, endDate: sub.endDate, maxUsers: sub.maxUsers } : null,
-      users: u?.n ?? 0, lastActiveAt: u?.last ?? null,
+      users: u?.n ?? 0, lastActiveAt: s.lastActiveAt ?? u?.last ?? null,
       branchOf: s.mainShopId ? { id: String(s.mainShopId), name: main?.name ?? '' } : null,
     };
   });

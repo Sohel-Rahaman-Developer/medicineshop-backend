@@ -19,6 +19,8 @@ const userSchema = new Schema(
     /** Platform-level only (fraud, legal). A shop suspending staff is a Membership state. */
     status: { type: String, enum: ['active', 'disabled'], default: 'active', required: true },
     lastLoginAt: { type: Date },
+    /** Email-code sign-ins ever; the dated log is SignIn (one year). */
+    signIns: { type: Number, default: 0 },
     /** D60 quick unlock: bcrypt hash of a 4–6 digit PIN; lock after this many idle minutes. */
     pinHash: { type: String },
     pinSetAt: { type: Date },

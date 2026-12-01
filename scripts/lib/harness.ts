@@ -2,7 +2,8 @@ import { mkdirSync, rmSync } from 'node:fs';
 import { crc32 as zlibCrc32, inflateRawSync } from 'node:zlib';
 import type { Server } from 'node:http';
 
-export const SHOP_ORIGIN = 'http://localhost:3000';
+// E2E_SHOP_ORIGIN: the shop app on another port when 3000 is taken.
+export const SHOP_ORIGIN = process.env.E2E_SHOP_ORIGIN ?? 'http://localhost:3000';
 export const ADMIN_ORIGIN = 'http://localhost:3001';
 
 let pass = 0;
