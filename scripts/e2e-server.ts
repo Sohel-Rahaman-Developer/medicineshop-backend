@@ -43,6 +43,15 @@ async function main() {
       const areas = (d: number) => ['Billing', ...(d % 3 === 0 ? ['Purchases'] : []), ...(d % 7 === 0 ? ['Stock'] : [])];
       await UsageDayModel.insertMany(Array.from({ length: 12 }, (_, i) => ({ shopId, day: new Date(Date.now() - (i + 1) * DAY + 5.5 * 3_600_000).toISOString().slice(0, 10), areas: areas(i + 1), at: new Date(Date.now() - (i + 1) * DAY) })));
       await MembershipModel.updateOne({ shopId, designation: 'Owner' }, { $set: { lastArea: 'Billing', lastAreaAt: new Date(Date.now() - 12 * 60_000) } });
+      // D117: 4 products (1 older than 30 days) and bills on most days — 11 in the last 7, none today.
+      const { ProductModel } = await import('../src/modules/products/product.model.js');
+      const { SaleModel } = await import('../src/modules/sales/sale.model.js');
+      const { refreshUsage } = await import('../src/modules/activity/work.service.js');
+      const by = new Types.ObjectId();
+      await ProductModel.collection.insertMany(['Dolo 650 Tablet', 'Zincovit Tablet', 'Pan 40 Tablet', 'Old Syrup'].map((name, i) => ({ shopId, name, nameLower: name.toLowerCase(), isActive: true, createdBy: by, createdByName: 'Shop Owner', createdAt: new Date(Date.now() - (i === 3 ? 40 : i) * DAY), updatedAt: new Date() })));
+      const bills = Array.from({ length: 30 }, (_, d) => (d % 3 === 0 ? 0 : (d % 5) + 1)).flatMap((n, d) => Array.from({ length: n }, (_, k) => new Date(Date.now() - d * DAY - k * 60_000)));
+      await SaleModel.collection.insertMany(bills.map((at, i) => ({ shopId, billNumber: `E2E-${String(i + 1)}`, clientRequestId: `e2e-${String(i + 1)}`, billDate: at, status: 'completed', customerName: '', lines: [], totalDiscount: 0, totalTax: 0, grandTotal: 10_000, paymentMode: 'CASH', createdByName: 'Shop Owner', createdAt: at, updatedAt: at })));
+      await refreshUsage();
     }
   };
 

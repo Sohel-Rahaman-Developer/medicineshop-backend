@@ -7,6 +7,7 @@ import { ShopModel } from '../shops/shop.model';
 import { UserModel } from '../user/user.model';
 import { SignInModel, UsageDayModel } from './activity.model';
 import { deviceOf } from './areas';
+import { refreshUsage, shopWork } from './work.service';
 
 const DAY = 86_400_000;
 const TOUCH_MS = 5 * 60_000;
@@ -77,6 +78,7 @@ export async function backfillActivity(): Promise<{ shops: number; users: number
   const raised = perUser.size
     ? (await UserModel.bulkWrite([...perUser.values()].map((u) => ({ updateOne: { filter: { _id: u.id }, update: { $max: { signIns: u.n } }, timestamps: false } })), { ordered: false })).modifiedCount
     : 0;
+  await refreshUsage();
   return { shops: missing.length, users: raised };
 }
 
@@ -138,5 +140,6 @@ export async function shopActivity(id: string, withIp: boolean, now = new Date()
       return { name: u?.name ?? '', email: u?.email ?? '', at: h.at, device: deviceOf(h.userAgent), ip: withIp ? (h.ip ?? null) : null };
     }),
     ipShown: withIp,
+    work: await shopWork(shopId, now),
   };
 }

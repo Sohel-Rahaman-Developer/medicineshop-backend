@@ -1,4 +1,5 @@
 import { hostname } from 'node:os';
+import { refreshUsage } from '../activity/work.service';
 import { Schema, model, type Types } from 'mongoose';
 import { summariseRecent } from '../retention/retention';
 import { env } from '../../config/env';
@@ -264,6 +265,13 @@ export async function tick(now = new Date()) {
       for (const a of await AdminUserModel.find({ role: 'super', status: 'active' }).select('email').lean()) await queueMail({ kind: 'ai_price', to: a.email, ...mail }, now);
       ran.push(`aiprice:${told.map((c) => c.model).join(',')}`);
     }
+  }
+  // D117: each shop's newest bill and product, for the admin's "is it used" filter.
+  if (await claim(`usage:${now.toISOString().slice(0, 15)}`, now)) {
+    await refreshUsage(now).catch(async (err: unknown) => {
+      logger.error({ err }, 'Shop usage refresh failed');
+      await signal('job_fail', now);
+    });
   }
   // The demo shop's bills keep up with the clock, and it starts afresh each night; it runs beside the tick.
   if (await claim(`demo:${now.toISOString().slice(0, 15)}`, now)) {

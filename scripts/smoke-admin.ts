@@ -126,7 +126,8 @@ async function main() {
   check('last area is Products — a polled bell (notifications) does not move it', me?.lastArea === 'Products', String(me?.lastArea));
   check('30 days: one active day, Staff and Products each on it', a.activeDays30 === 1 && ['Staff', 'Products'].every((x) => a.usage30.some((u) => u.area === x && u.days === 1)), JSON.stringify(a.usage30));
   check('history newest first, with IP for a super admin', a.history.length === 2 && a.history[0]?.device === 'Chrome · Android' && Boolean(a.history[0].ip) && a.ipShown && a.signIns.last30 === 2);
-  check('no bills, stock or customers in it', !/"(sales|products|customers|stock|bills)"\s*:/.test(act.text));
+  const outside = Object.fromEntries(Object.entries(data<Record<string, unknown>>(act)).filter(([k]) => k !== 'work'));
+  check('outside the counts block: no bills, stock or customers in it', !/"(sales|products|customers|stock|bills)"\s*:/.test(JSON.stringify(outside)));
   const va = data<{ history: { ip: string | null }[]; people: { ip: string | null }[]; ipShown: boolean }>(await vee.get(`/admin/shops/${shopId}/activity`));
   check('a viewer sees the same times and devices, never an IP', !va.ipShown && va.history.length === 2 && va.history.every((x) => x.ip === null) && va.people.every((x) => x.ip === null));
   const ids = async (query: string) => data<{ id: string }[]>(await root.get(`/admin/shops?${query}`)).map((s) => s.id);
@@ -148,6 +149,35 @@ async function main() {
   const shopAfter = await ShopModel.findById(shopId).select('lastActiveAt').lean();
   check('backfill from kept sessions: log and count come back, run twice → no copies', (await SignInModel.countDocuments({ userId: ownerUser?._id })) === 2 && (await UserModel.findById(ownerUser?._id).lean())?.signIns === 2 && twice.users === 0 && Boolean(shopAfter?.lastActiveAt), JSON.stringify({ log: await SignInModel.countDocuments({ userId: ownerUser?._id }), count: (await UserModel.findById(ownerUser?._id).lean())?.signIns, twice, shopAfter }));
   check('usage days are kept per shop and day', (await UsageDayModel.countDocuments({ shopId })) === 1);
+
+  section('5c. Is the shop using it — counts and dates only (D117)');
+  const { ProductModel } = await import('../src/modules/products/product.model.js');
+  const { SaleModel } = await import('../src/modules/sales/sale.model.js');
+  const { refreshUsage, stageOf } = await import('../src/modules/activity/work.service.js');
+  const sid = new Types.ObjectId(shopId);
+  const by = ownerUser?._id ?? new Types.ObjectId();
+  const prod = (name: string, at: Date) => ({ shopId: sid, name, nameLower: name.toLowerCase(), isActive: true, createdBy: by, createdByName: 'Rohit Agarwal', createdAt: at, updatedAt: at });
+  await ProductModel.collection.insertMany([prod('Zincovit Tablet', new Date()), prod('Dolo 650 Tablet', new Date()), prod('Old Syrup', new Date(Date.now() - 40 * DAY))]);
+  type Work = { stage: string; products: { total: number; added30: number }; bills: { today: number; d7: number; d30: number; lastAt: string | null; byDay: { day: string; n: number }[] }; purchases: { d30: number }; customers: { total: number } };
+  const work = async () => data<{ work: Work }>(await root.get(`/admin/shops/${shopId}/activity`)).work;
+  const w1 = await work();
+  check('3 products, 2 added in 30 days, no bill yet → "setting up"', w1.stage === 'setting_up' && w1.products.total === 3 && w1.products.added30 === 2 && w1.bills.d30 === 0, JSON.stringify(w1));
+  await refreshUsage();
+  const use = async (stage: string) => data<{ id: string; use: { stage: string; products: number; bills7: number } }[]>(await root.get(`/admin/shops?use=${stage}`)).find((x) => x.id === shopId);
+  check('list: in "setting up", not in "billing"', (await use('setting_up'))?.use.stage === 'setting_up' && !(await use('billing')), JSON.stringify(await use('setting_up')));
+  const bill = (n: number, at: Date, status = 'completed') => ({ shopId: sid, billNumber: `T-${String(n)}`, clientRequestId: `t-${String(n)}`, billDate: at, status, grandTotal: 99_900, createdAt: at, updatedAt: at });
+  const billIds = (await SaleModel.collection.insertMany([bill(1, new Date()), bill(2, new Date()), bill(3, new Date(Date.now() - 3 * DAY)), bill(4, new Date(Date.now() - 10 * DAY)), bill(5, new Date(), 'cancelled')])).insertedIds;
+  const w2 = await work();
+  check('bills: 2 today, 3 in 7 days, 4 in 30 — a cancelled bill is not counted', w2.bills.today === 2 && w2.bills.d7 === 3 && w2.bills.d30 === 4 && w2.bills.byDay.length === 30 && w2.bills.byDay.at(-1)?.n === 2 && w2.stage === 'billing', JSON.stringify(w2.bills));
+  const ww = await root.get(`/admin/shops/${shopId}/activity`);
+  check('never a product name or a bill amount (999)', !ww.text.includes('Zincovit') && !ww.text.includes('99900') && !ww.text.includes('grandTotal'));
+  await refreshUsage();
+  const row = await use('billing');
+  check('list row: "billing", 3 products, 3 bills in 7 days; gone from "setting up"', row?.use.stage === 'billing' && row.use.products === 3 && row.use.bills7 === 3 && !(await use('setting_up')), JSON.stringify(row));
+  const at = (days: number) => new Date(Date.now() - days * DAY);
+  check('stages: bill 8 days ago → slowed; 31 days + product 5 days → setting up; both old → not using', stageOf(at(8), null) === 'slowed' && stageOf(at(31), at(5)) === 'setting_up' && stageOf(at(31), at(31)) === 'not_using' && stageOf(null, null) === 'not_using');
+  // Later sections read the sales register: these bare rows are only for counting.
+  await SaleModel.collection.deleteMany({ _id: { $in: Object.values(billIds) } });
 
   section('6. Money taken by hand (accounts)');
   const man = await amit.post('/admin/payments/manual', { shopId, planCode: 'monthly', reference: 'UTR998877', reason: 'Bank transfer received' });
@@ -190,12 +220,16 @@ async function main() {
   const mine = data<{ id: string; status: string }[]>(await owner.get('/support-access'));
   const bell = data<{ items: { type: string }[] }>(await owner.get('/notifications'));
   check('the owner sees it in the app and on the bell', mine[0]?.id === acc.id && bell.items.some((i) => i.type === 'SUPPORT_ACCESS'));
-  check('before the owner says yes → 403', (await root.get(`/admin/support/${acc.id}/r/sales-register?${range}`)).status === 403);
+  check('before the owner says yes → 403 (also for Products added)', (await root.get(`/admin/support/${acc.id}/r/sales-register?${range}`)).status === 403 && (await root.get(`/admin/support/${acc.id}/r/products-added?${range}`)).status === 403);
   const ok = await owner.post(`/support-access/${acc.id}/approve`, {});
   check('owner approves → running for 4 hours', ok.status === 200 && data<{ status: string }>(ok).status === 'approved');
   const view = await root.get(`/admin/support/${acc.id}/r/sales-register?${range}`);
   check('support reads the sales register', view.status === 200 && Array.isArray(data<{ rows: unknown[] }>(view).rows), code(view));
   check('the shop’s audit shows “MedBox24 Support (Root) viewed Sales register”', Boolean(await AuditLogModel.exists({ shopId, text: 'MedBox24 Support (Root) viewed Sales register' })));
+  const added = await root.get(`/admin/support/${acc.id}/r/products-added?${range}`);
+  const addedRows = data<{ rows: { product: string; by: string }[] }>(added).rows;
+  check('D117: with the owner’s yes, support sees the products added today — names, who added them; the 40-day-old one is outside the range', added.status === 200 && addedRows.map((r) => r.product).sort().join() === 'Dolo 650 Tablet,Zincovit Tablet' && addedRows.every((r) => r.by === 'Rohit Agarwal'), code(added));
+  check('…and the shop’s audit says MedBox24 Support viewed Products added', Boolean(await AuditLogModel.exists({ shopId, text: 'MedBox24 Support (Root) viewed Products added' })));
   const zr = await root.get(`/admin/support/${acc.id}/files.zip`);
   const zipNames = zr.status === 200 ? [...unzip(zr.body).keys()] : [];
   check('support downloads the shop’s photos as a ZIP, one folder <name>_<id>/', zr.status === 200 && zr.headers.get('content-type') === 'application/zip' && zipNames.length > 0 && zipNames.every((n) => n.split('/')[0]?.endsWith('_' + shopId)) && zipNames.some((n) => n.endsWith('/index.csv')), code(zr) + ' ' + zipNames.join(' | '));

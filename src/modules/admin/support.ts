@@ -6,7 +6,9 @@ import { tenantScoped } from '../../core/tenant-scope';
 import { audit } from '../audit/audit.model';
 import { emit } from '../notifications/notifications.service';
 import { filesZipPlan } from '../attachments/files-zip';
-import { reportByKey, type Params } from '../reports/catalog';
+import { reportByKey, type Params, type Report } from '../reports/catalog';
+import { CategoryModel } from '../categories/category.model';
+import { ProductModel } from '../products/product.model';
 import { ShopModel } from '../shops/shop.model';
 import type { Actor } from '../user/actor';
 import { AdminAuditModel } from './admin.model';
@@ -85,12 +87,29 @@ export async function decide(t: TenantContext, actor: Actor, id: string, decisio
   return shape(d.toObject(), t.shopName);
 }
 
+const DAY = 86_400_000;
+// D117: which products a shop added and when — support only, so it sits behind the owner's permission (Terms §9).
+const SUPPORT_ONLY: Report[] = [
+  {
+    key: 'products-added',
+    group: 'Stock',
+    name: 'Products added',
+    range: 'range',
+    cols: [{ key: 'added', label: 'Added on', kind: 'datetime' }, { key: 'product', label: 'Product', kind: 'text' }, { key: 'category', label: 'Category', kind: 'text' }, { key: 'by', label: 'Added by', kind: 'text' }, { key: 'active', label: 'In use', kind: 'text' }],
+    rows: async (t, p) => {
+      const list = await ProductModel.find({ shopId: t.shopId, createdAt: { $gte: p.from, $lt: new Date(p.to.getTime() + DAY) } }).sort({ createdAt: -1 }).limit(5000).select('name categoryId createdByName isActive createdAt').lean<{ name: string; categoryId?: Types.ObjectId; createdByName: string; isActive: boolean; createdAt: Date }[]>();
+      const cats = await CategoryModel.find({ shopId: t.shopId, _id: { $in: [...new Set(list.flatMap((x) => (x.categoryId ? [String(x.categoryId)] : [])))].map((id) => new Types.ObjectId(id)) } }).select('name').lean();
+      return list.map((x) => ({ added: x.createdAt.toISOString(), product: x.name, category: cats.find((c) => x.categoryId && c._id.equals(x.categoryId))?.name ?? '—', by: x.createdByName, active: x.isActive ? 'Yes' : 'No' }));
+    },
+  },
+];
+
 /** Only while approved and before its end, only the one who asked; each look is on both logs. */
 export async function runReport(a: AdminActor, id: string, key: string, p: Params, ip?: string) {
   const d = await SupportAccessModel.findOne({ _id: new Types.ObjectId(id) }).setOptions(ALL).lean<Doc & { adminUserId: Types.ObjectId }>();
   if (!d || String(d.adminUserId) !== a.id) throw AppError.notFound('Support access not found');
   if (live(d) !== 'approved') throw AppError.forbidden('This support access is not running — ask the owner again');
-  const r = reportByKey(key);
+  const r = reportByKey(key) ?? SUPPORT_ONLY.find((x) => x.key === key);
   if (!r) throw AppError.notFound('Report not found');
   const shop = await ShopModel.findById(d.shopId).select('name ownerUserId').lean();
   if (!shop) throw AppError.notFound('Shop not found');

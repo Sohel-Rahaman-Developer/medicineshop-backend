@@ -108,6 +108,10 @@ const shopSchema = new Schema(
     mainShopId: { type: Schema.Types.ObjectId, ref: 'Shop' },
     /** Anyone's last request in this shop, so the admin list can sort and filter by it. */
     lastActiveAt: { type: Date, default: Date.now },
+    /** D117: the newest bill and product, refreshed every 10 minutes for the admin's "is it used" filter. */
+    lastBillAt: { type: Date },
+    lastProductAt: { type: Date },
+    usageAt: { type: Date },
   },
   { timestamps: true, versionKey: 'version', optimisticConcurrency: true },
 );

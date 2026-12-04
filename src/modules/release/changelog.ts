@@ -10,6 +10,18 @@ export interface ReleaseNote {
 
 export const CHANGELOG: ReleaseNote[] = [
   {
+    version: '1.67.0',
+    date: '2026-12-04',
+    title: 'Admin sees whether each shop really uses MedBox24',
+    shop: [],
+    admin: [
+      'Shop page: a new card “Is the shop using MedBox24?” — Billing, Slowed down, Setting up or Not using, with the numbers that decided it; products (total, added in 30 days, last added), bills (today, 7 days, 30 days, last bill), purchases and customers, and a chart of bills per day for 30 days. Counts and dates only — no bill amounts, no product or customer names.',
+      'Which products a shop added, and when: a new “Products added” report in Support access — only after the owner allows it, and written to the shop’s audit log (Terms §9).',
+      'Shops list: each row shows its stage, products and bills in 7 days; a new Use filter (Billing, Slowed down, Setting up, Not using).',
+    ],
+    api: ['GET /admin/shops/:id/activity returns work (counts and dates). GET /admin/shops takes use=billing|slowed|setting_up|not_using and returns use per row. Support access report products-added.', 'Each shop keeps its newest bill and product date, refreshed every 10 minutes for shops in use.'],
+  },
+  {
     version: '1.66.1',
     date: '2026-12-04',
     title: 'The hourly “scheduled job failed” alert stops',
