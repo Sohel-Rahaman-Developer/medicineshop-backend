@@ -10,6 +10,14 @@ export interface ReleaseNote {
 
 export const CHANGELOG: ReleaseNote[] = [
   {
+    version: '1.66.1',
+    date: '2026-12-04',
+    title: 'The hourly “scheduled job failed” alert stops',
+    shop: [],
+    admin: ['No more “Scheduled jobs that failed” alert emails from the move to ₹0.01 tokens: one shop’s AI wallet from before 15 Oct had no “held” field, and the move failed on it every 10 minutes since 16 Nov. It now moves like every other (0 tokens, nothing lost).'],
+    api: ['The ₹0.01 token move treats a missing balance or held as 0 instead of multiplying it into NaN.'],
+  },
+  {
     version: '1.66.0',
     date: '2026-12-01',
     title: 'Admin sees who used each shop, when, from what, and which parts',

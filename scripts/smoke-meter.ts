@@ -125,16 +125,21 @@ async function main() {
   await CoinWalletModel.collection.insertOne({ shopId: third, balance: 500, held: 50, tokenPaise: 1, freeUsedPaise: 0, freeTotalPaise: 0, oldFreeGone: 0, askFree: 0, askAi: false, createdAt: old, updatedAt: old });
   const thirdRead = new Types.ObjectId();
   await AiReadModel.collection.insertOne(readDoc(thirdRead, third, 50, old));
+  // A wallet from before `held` existed (live: 14 Oct shop) — × 10 on the missing field was NaN, every 10 min.
+  const legacy = new Types.ObjectId();
+  await CoinWalletModel.collection.insertOne({ shopId: legacy, balance: 0, askAi: true, askFree: 0, createdAt: old, updatedAt: old });
   await AiSettingsModel.updateOne({ _id: 'ai' }, { $set: { tokensMoving: true } });
 
   const firstRun = await tokensToOnePaise();
   const sAfter = await aiSettings();
   check('at once: the packs × 10 — ₹299 = 29,900 tokens — and AI is not paused', sAfter.packs.map((p) => p.coins).join() === '29900,99900,449900' && sAfter.paiseAt !== null && !sAfter.tokensMoving && sAfter.tenCoinPaise === 8, JSON.stringify(sAfter.packs));
   const w4 = await wallet();
-  check(`…and every wallet in the same run: this shop ${String(bal)} → ${String(bal * 10)} tokens, its 7 held → 70`, firstRun === 2 && w4?.balance === bal * 10 && w4.held === 70 && w4.tokenPaise === 1, `${String(firstRun)} ${JSON.stringify(w4)}`);
+  check(`…and every wallet in the same run: this shop ${String(bal)} → ${String(bal * 10)} tokens, its 7 held → 70`, firstRun === 3 && w4?.balance === bal * 10 && w4.held === 70 && w4.tokenPaise === 1, `${String(firstRun)} ${JSON.stringify(w4)}`);
   check('…one “convert” line in its history: the same money', Boolean(await CoinEntryModel.exists({ shopId: shop, kind: 'convert', coins: bal * 9, balance: bal * 10, text: { $regex: 'the same money' } })));
   const ow = await wallet(otherShop);
   check('a shop with a read still running moves too — nothing waits: 37 → 370, its 3 held → 30', ow?.balance === 370 && ow.held === 30 && ow.tokenPaise === 1, JSON.stringify(ow));
+  const lw = await wallet(legacy);
+  check('a wallet with no “held” field moves too: 0 tokens, 0 held, no NaN', lw?.balance === 0 && lw.held === 0 && lw.tokenPaise === 1, JSON.stringify(lw));
   const tw = await wallet(third);
   check('a shop the old move had already moved is not moved again (500, 50 held); its stopped read’s hold is marked as ₹0.01 tokens', tw?.balance === 500 && tw.held === 50 && (await AiReadModel.findById(thirdRead).lean())?.hold?.tokenPaise === 1, JSON.stringify(tw));
   const roomAfter = await roomOf(shop, sAfter);

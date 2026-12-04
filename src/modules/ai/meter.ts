@@ -35,13 +35,16 @@ export async function ensurePaise(shopId: Types.ObjectId, session?: ClientSessio
   if (!(await AiSettingsModel.exists({ _id: 'ai', paiseAt: { $type: 'date' } }).session(session ?? null))) return false;
   await CoinWalletModel.updateOne({ shopId }, { $setOnInsert: { balance: 0, held: 0, tokenPaise: 1 } }, { upsert: true, session });
   for (let tries = 0; tries < 5; tries += 1) {
-    const w = await CoinWalletModel.findOne({ shopId }).select('balance held tokenPaise').session(session ?? null).lean();
+    // Wallets made before `held` existed have no such field: × 10 would be NaN.
+    const w = await CoinWalletModel.findOne({ shopId }).select('balance held tokenPaise').session(session ?? null).lean<{ balance?: number; held?: number; tokenPaise?: number }>();
     if (!w || w.tokenPaise === 1) return true;
-    const r = await CoinWalletModel.updateOne({ shopId, balance: w.balance, held: w.held, tokenPaise: { $ne: 1 } }, { $set: { balance: w.balance * 10, held: w.held * 10, tokenPaise: 1 } }, { session });
+    const balance = w.balance ?? 0;
+    const held = w.held ?? 0;
+    const r = await CoinWalletModel.updateOne({ shopId, balance: w.balance ?? null, held: w.held ?? null, tokenPaise: { $ne: 1 } }, { $set: { balance: balance * 10, held: held * 10, tokenPaise: 1 } }, { session });
     if (!r.modifiedCount) continue;
-    if (w.balance > 0) {
-      const text = `Tokens are now ₹0.01 each (₹1 = 100 tokens): ${String(w.balance)} tokens = ${String(w.balance * 10)} tokens, the same money`;
-      await CoinEntryModel.create([{ shopId, kind: 'convert', coins: w.balance * 9, balance: w.balance * 10, text, ref: 'paise', byName: 'MedBox24' }], { session: session ?? null });
+    if (balance > 0) {
+      const text = `Tokens are now ₹0.01 each (₹1 = 100 tokens): ${String(balance)} tokens = ${String(balance * 10)} tokens, the same money`;
+      await CoinEntryModel.create([{ shopId, kind: 'convert', coins: balance * 9, balance: balance * 10, text, ref: 'paise', byName: 'MedBox24' }], { session: session ?? null });
     }
     return true;
   }
