@@ -12,6 +12,14 @@ export interface ReleaseNote {
 
 export const CHANGELOG: ReleaseNote[] = [
   {
+    version: '1.67.2',
+    date: '2026-12-05',
+    title: 'Taller camera for a prescription photo on the phone',
+    shop: ['Read a prescription (and every other photo of a paper): on a phone the camera now fills most of the screen, tall like the paper, instead of a short half-screen strip. On a laptop it stays as it was.'],
+    admin: [],
+    api: [],
+  },
+  {
     version: '1.67.1',
     date: '2026-12-05',
     title: 'What’s new in the shop app says only “Admin update” for the team’s own work',
