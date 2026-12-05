@@ -3,12 +3,22 @@ export interface ReleaseNote {
   version: string;
   date: string;
   title: string;
+  /** The title shops see when `title` speaks about the admin's side. */
+  shopTitle?: string;
   shop: string[];
   admin: string[];
   api: string[];
 }
 
 export const CHANGELOG: ReleaseNote[] = [
+  {
+    version: '1.67.1',
+    date: '2026-12-05',
+    title: 'What’s new in the shop app says only “Admin update” for the team’s own work',
+    shop: [],
+    admin: ['The shop app’s What’s new no longer shows what changed in the admin console: a release with only admin work reads “Admin update — nothing changes in your app”, and the v1.66.0 entry is titled “Safety update” for shops.'],
+    api: ['GET /release: shopTitle for shop-facing titles; admin-only releases become one generic “Admin update” note.'],
+  },
   {
     version: '1.67.0',
     date: '2026-12-04',
@@ -33,6 +43,7 @@ export const CHANGELOG: ReleaseNote[] = [
     version: '1.66.0',
     date: '2026-12-01',
     title: 'Admin sees who used each shop, when, from what, and which parts',
+    shopTitle: 'Safety update',
     shop: ['Behind the scenes: safety update to the web framework (Next.js 16.4.6). Nothing changes on your screens.'],
     admin: [
       'Shop page: a new Sign-ins and use card — signed up, last online, sign-ins (all time and last 30 days), days used out of 30; each person with last online, the part of the app they were last in, sign-in count, last sign-in, device and IP; the parts used over 30 days; the last 20 sign-ins.',
@@ -1724,6 +1735,7 @@ export const CHANGELOG: ReleaseNote[] = [
     version: '1.20.1',
     date: '2026-10-13',
     title: 'Razorpay keys from the admin console',
+    shopTitle: 'Online payments switch to new keys at once',
     shop: ['A shop pays with the Razorpay account MedBox24 chooses in its console; when it switches from test to live keys, the next payment uses the new ones.'],
     admin: [
       'Money → Razorpay keys: test and live keys (key ID, key secret, webhook secret) saved here, sealed — only their last 4 characters are ever shown. Test them against Razorpay with one button.',

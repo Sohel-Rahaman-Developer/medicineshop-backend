@@ -29,5 +29,10 @@ export const release = () => ({
   commits: { backend: deployed?.commits?.backend ?? null, shop: deployed?.commits?.shop ?? null, admin: deployed?.commits?.admin ?? null },
 });
 
-/** For the shop app: only what a shop would notice, newest first. */
-export const shopNotes = () => CHANGELOG.filter((n) => n.shop.length).map((n) => ({ version: n.version, date: n.date, title: n.title, items: n.shop }));
+export const ADMIN_UPDATE = { title: 'Admin update', item: 'The MedBox24 team updated its admin tools. Nothing changes in your app.' };
+
+/** For the shop app, newest first: what a shop would notice; the team's own work only as one plain "Admin update". */
+export const shopNotes = () =>
+  CHANGELOG.filter((n) => n.shop.length || n.admin.length).map((n) =>
+    n.shop.length ? { version: n.version, date: n.date, title: n.shopTitle ?? n.title, items: n.shop } : { version: n.version, date: n.date, title: ADMIN_UPDATE.title, items: [ADMIN_UPDATE.item] },
+  );
