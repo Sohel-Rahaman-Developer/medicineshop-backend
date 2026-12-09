@@ -12,6 +12,19 @@ export interface ReleaseNote {
 
 export const CHANGELOG: ReleaseNote[] = [
   {
+    version: '1.69.2',
+    date: '2026-12-09',
+    title: 'Payroll: simpler to use',
+    shop: [
+      'Add person asks only four things: name, monthly salary or daily wage, the salary and the weekly off. Work, phone, email, first day, paid leave and PF are under More details, all optional.',
+      'Pay straight from the Payroll list: every unpaid person has a Pay button, no need to open their page.',
+      'Paid by (Cash, UPI, Card, Bank transfer), Cash from and When are one-tap buttons instead of drop-downs.',
+      'Each row shows only what applies, like “2 absent”; an empty Payroll shows the three steps; the day-pay setting sits under Payroll settings; on a phone, a person’s salary and Pay button come first.',
+    ],
+    admin: [],
+    api: [],
+  },
+  {
     version: '1.69.1',
     date: '2026-12-09',
     title: 'Help line: pick the language for the call',
