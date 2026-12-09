@@ -408,6 +408,28 @@ Open: ${r.link}`,
   };
 }
 
+/** A shop asked for a call back: who, which number, the two times it picked. */
+export function callbackEmail(r: { shopName: string; userName: string; first: string; link: string; rows: [string, string][] }) {
+  const t = THEMES.admin;
+  const name = r.shopName.replace(/\s+/g, ' ').trim();
+  return {
+    subject: `${BRAND} — call back ${name} · ${r.first}`.slice(0, 160),
+    html: shell({
+      theme: t,
+      preheader: `${r.userName} at ${name} asked for a call · ${r.first}`.slice(0, 140),
+      eyebrow: 'Help line',
+      title: `Call back ${name}`,
+      intro: `${r.userName} asked for a call. Call at one of the two times, then mark it called in the console.`,
+      body: `${rows(r.rows)}${button(r.link, 'Open call-backs in the console', t)}`,
+    }),
+    text: `${BRAND} — call back ${name}
+
+${r.rows.map(([k, v]) => `${k}: ${v}`).join('\n')}
+
+Open: ${r.link}`,
+  };
+}
+
 /** Ops alert to the super admins: what crossed its limit, and where to look. */
 export function monitorAlertEmail(items: { label: string; n: number; limit: number }[], windowMin: number) {
   const t = THEMES.admin;

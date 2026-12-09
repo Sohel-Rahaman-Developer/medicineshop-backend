@@ -41,6 +41,7 @@ declare global {
 }
 
 const SAFE = new Set(['GET', 'HEAD', 'OPTIONS']);
+const READ_ONLY_WRITES = new Set(['/subscription', '/callbacks']);
 
 /** One person's view of one shop: active membership, role, grants and the plan. Background jobs use it too (B6). */
 export async function contextFor(shopId: Types.ObjectId, userId: Types.ObjectId) {
@@ -99,8 +100,8 @@ export const shopAuth: RequestHandler = (req, _res, next) => {
     if (shop.status === 'rejected') throw shop.reason;
     req.auth = { userId: claims.sub, sessionId: claims.sid };
     const { ctx, membership } = shop.value;
-    // Paying for a plan is the one write a read-only shop must still make.
-    if (isReadOnly(ctx.subscription.status) && !SAFE.has(req.method) && req.baseUrl !== `${env.API_PREFIX}/subscription`) {
+    // Paying for a plan and asking for a call are the writes a read-only shop must still make.
+    if (isReadOnly(ctx.subscription.status) && !SAFE.has(req.method) && !READ_ONLY_WRITES.has(req.baseUrl.slice(env.API_PREFIX.length))) {
       throw AppError.subscriptionRequired('Your plan has ended, so the shop is read-only. Choose a plan to continue.');
     }
     req.tenant = ctx;

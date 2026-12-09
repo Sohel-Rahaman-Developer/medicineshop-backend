@@ -21,6 +21,7 @@ import { rolesRouter } from './modules/roles/roles.routes';
 import { shopRouter, shopsRouter } from './modules/shops/shops.routes';
 import { staffRouter } from './modules/staff/staff.routes';
 import { stockRouter } from './modules/stock/stock.routes';
+import { callbacksRouter } from './modules/callbacks/callbacks.routes';
 import { demandsRouter } from './modules/demands/demands.routes';
 import { purchasesRouter, returnsRouter } from './modules/purchases/purchases.routes';
 import { customersRouter, doctorsRouter } from './modules/customers/customers.routes';
@@ -175,6 +176,7 @@ export function createApp() {
   app.use(`${env.API_PREFIX}/purchases`, purchasesRouter);
   app.use(`${env.API_PREFIX}/purchase-returns`, returnsRouter);
   app.use(`${env.API_PREFIX}/demands`, demandsRouter);
+  app.use(`${env.API_PREFIX}/callbacks`, callbacksRouter);
   app.use(`${env.API_PREFIX}/search`, searchRouter);
   app.use(`${env.API_PREFIX}/pos`, posRouter);
   app.use(`${env.API_PREFIX}/sales`, salesRouter);

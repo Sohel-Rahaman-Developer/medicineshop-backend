@@ -30,6 +30,7 @@ import { GATEWAY_ACTIVE, GATEWAY_SETS, MAX_CHARGE_BPS, gateway, type BillingInpu
 import { STATES } from '../../utils/india';
 import { aiSettingsSchema, chatSettingsSchema, pricesSchema, type AiSettingsInput, type ChatSettingsInput, type PricesInput } from '../ai/ai-settings';
 import * as chat from '../ask/ask-admin';
+import * as callbacks from '../callbacks/callbacks.service';
 import * as categories from '../categories/categories.service';
 import * as field from '../field/field.service';
 import { ASK_ROUTES } from '../ask/ask.model';
@@ -189,6 +190,10 @@ adminRouter.post('/shops/:id/staff-code', shopsRole, validate({ params: idParams
 
 adminRouter.get('/category-requests', asyncHandler(async (_req: Request, res: Response) => { fetched(res, await categories.adminList()); }));
 adminRouter.post('/category-requests/:id', superOnly, validate({ params: idParams, body: z.object({ decision: z.enum(['approve', 'reject']), reason: z.string().trim().max(200).default('') }).strict() }), asyncHandler(async (req: Request, res: Response) => { const b = req.body as { decision: 'approve' | 'reject'; reason: string }; const a = adminOf(req); const out = await categories.decide(new Types.ObjectId((req.params as { id: string }).id), { id: a.id, name: a.name }, b.decision, b.reason, 'console', req.ip); sent(res, out, b.decision === 'approve' ? `“${out.name}” added for every shop` : `“${out.name}” turned down`); }));
+
+// Help line: shops ask for a call at two times; support calls and marks it done.
+adminRouter.get('/callbacks', asyncHandler(async (_req: Request, res: Response) => { fetched(res, await callbacks.adminList()); }));
+adminRouter.post('/callbacks/:id/done', shopsRole, validate({ params: idParams, body: z.object({ outcome: z.string().trim().min(3, 'What came of the call? (3 letters at least)').max(300) }).strict() }), asyncHandler(async (req: Request, res: Response) => { sent(res, await callbacks.markDone(adminOf(req), (req.params as { id: string }).id, (req.body as { outcome: string }).outcome, req.ip), 'Marked as called'); }));
 
 // D94: shops' own web addresses — call the owner, approve or turn down, give free time, set the add-on price.
 const addressId = idParams;

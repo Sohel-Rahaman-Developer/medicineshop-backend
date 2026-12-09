@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { CHANGELOG } from '../../src/modules/release/changelog';
-import { ADMIN_UPDATE, shopNotes } from '../../src/modules/release/release';
+import { shopNotes } from '../../src/modules/release/release';
 
 const parts = (v: string) => v.split('.').map(Number);
 const newer = (a: string, b: string) => {
@@ -26,15 +26,15 @@ void test('changelog: the top entry is the package version, newest first, every 
   }
 });
 
-void test('shops never read what the admin can see: admin work is one plain "Admin update"', () => {
+void test('shops never read the admin side: admin-only releases are left out, nothing names the admin', () => {
   const notes = shopNotes();
+  const adminOnly = CHANGELOG.filter((n) => !n.shop.length).map((n) => n.version);
+  assert.ok(adminOnly.includes('1.67.0') && adminOnly.includes('1.68.0'));
+  for (const v of adminOnly) assert.ok(!notes.some((n) => n.version === v), `${v} is admin-only and must not reach the shop app`);
   for (const n of notes) {
-    if (n.title === ADMIN_UPDATE.title) assert.deepEqual(n.items, [ADMIN_UPDATE.item], n.version);
-    else assert.doesNotMatch(n.title, /\badmin\b/i, `${n.version}: give it a shopTitle`);
+    assert.ok(n.items.length > 0, n.version);
+    assert.doesNotMatch(n.title, /\badmin\b/i, `${n.version}: give it a shopTitle`);
   }
-  const v166 = notes.find((n) => n.version === '1.66.0');
-  const v167 = notes.find((n) => n.version === '1.67.0');
-  assert.equal(v166?.title, 'Safety update');
-  assert.equal(v167?.title, ADMIN_UPDATE.title);
-  assert.doesNotMatch(JSON.stringify(notes), /who used each shop|IP address|sign-ins and use/i, 'no admin detail in shop notes');
+  assert.equal(notes.find((n) => n.version === '1.66.0')?.title, 'Safety update');
+  assert.doesNotMatch(JSON.stringify(notes), /Admin update|\badmin\b|in the console|its console|who used each shop|IP address|sign-ins and use/i, 'no admin detail in shop notes');
 });

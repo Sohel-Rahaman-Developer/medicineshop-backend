@@ -184,6 +184,41 @@ async function main() {
   // Later sections read the sales register: these bare rows are only for counting.
   await SaleModel.collection.deleteMany({ _id: { $in: Object.values(billIds) } });
 
+  section('5d. Help line: a shop asks for a call at two times (D119)');
+  type Line = { days: { day: string; slots: { at: string; state: string }[] }[]; active: { id: string } | null; phone: string };
+  const line = data<Line>(await owner.get('/callbacks'));
+  const all = line.days.flatMap((d) => d.slots);
+  const open = all.filter((s) => s.state === 'open').map((s) => s.at);
+  const booked = all.find((s) => s.state === 'booked')?.at ?? '';
+  check('7 days of slots, nothing asked yet, the owner’s phone filled in', line.days.length === 7 && line.active === null && line.phone === '+919830041122' && open.length >= 2 && Boolean(booked), JSON.stringify({ days: line.days.length, open: open.length, booked }));
+  const pick = { phone: '98300 41122', note: 'How do I add stock from a bill?', slots: [open[1], open[0]] };
+  check('one time only → 422', (await owner.post('/callbacks', { ...pick, slots: [open[0]] })).status === 422);
+  check('the same time twice → 422', (await owner.post('/callbacks', { ...pick, slots: [open[0], open[0]] })).status === 422);
+  check('a weekday office-hours time (booked) → 422', (await owner.post('/callbacks', { ...pick, slots: [open[0], booked] })).status === 422);
+  const asked = await owner.post('/callbacks', pick);
+  const cb = data<{ id: string; slots: string[]; phone: string }>(asked);
+  check('two open times → asked, earliest first, phone saved as +91', asked.status === 201 && cb.slots[0] === open[0] && cb.phone === '+919830041122', code(asked));
+  const cbMail = await mails.find({ kind: 'callback' }).lean();
+  check('every super and support admin gets an email — not accounts or viewer', cbMail.map((m) => m.to).sort().join() === 'root@medshop.test,sara@medshop.test', JSON.stringify(cbMail.map((m) => m.to)));
+  check('…with shop, number, both times and what it is about', ['Shop: Shri Ram Medical Store', 'Call on: +919830041122', 'First time:', 'Or:', 'About: How do I add stock from a bill?', '/callbacks'].every((x) => cbMail[0]?.text.includes(x)), cbMail[0]?.text);
+  check('asking again while one waits → 409', (await owner.post('/callbacks', pick)).status === 409);
+  check('the shop sees what it asked', data<Line>(await owner.get('/callbacks')).active?.id === cb.id);
+  mina.shopId = minaShop;
+  check('another shop can’t cancel it → 404', (await mina.post(`/callbacks/${cb.id}/cancel`, {})).status === 404);
+  const cbList = data<{ open: { id: string; phone: string }[] }>(await vee.get('/admin/callbacks'));
+  check('the console lists it with the number (viewer reads too)', cbList.open.some((c) => c.id === cb.id && c.phone === '+919830041122'));
+  check('a viewer can’t mark it called → 403; no outcome → 422', (await vee.post(`/admin/callbacks/${cb.id}/done`, { outcome: 'Called' })).status === 403 && (await sara.post(`/admin/callbacks/${cb.id}/done`, { outcome: '' })).status === 422);
+  const called = await sara.post(`/admin/callbacks/${cb.id}/done`, { outcome: 'Showed how to read a supplier bill' });
+  check('support marks it called: who and what came of it, in both audit logs', called.status === 200 && data<{ status: string; doneBy: string }>(called).doneBy === 'Sara' && Boolean(await AdminAuditModel.exists({ action: 'callback_done', shopId })) && Boolean(await AuditLogModel.exists({ shopId, text: { $regex: 'called the shop back' } })), code(called));
+  check('marked twice → 404', (await sara.post(`/admin/callbacks/${cb.id}/done`, { outcome: 'again' })).status === 404);
+  const next = data<{ id: string }>(await owner.post('/callbacks', pick));
+  check('after the call the shop can ask again, and cancel it', Boolean(next.id) && (await owner.post(`/callbacks/${next.id}/cancel`, {})).status === 200 && data<Line>(await owner.get('/callbacks')).active === null);
+  const minaSub = await SubscriptionModel.findOne({ shopId: minaShop }).lean();
+  await SubscriptionModel.updateOne({ shopId: minaShop }, { $set: { status: 'expired', endDate: new Date(Date.now() - 40 * DAY) } });
+  const ro = await mina.post('/callbacks', { ...pick, phone: '98300 55555' });
+  check('a read-only shop (plan ended) can still ask for a call; other writes stay shut', ro.status === 201 && (await mina.post('/demands', { name: 'Zincovit' })).status === 402, `${code(ro)} ${String((await mina.post('/demands', { name: 'Zincovit' })).status)}`);
+  await SubscriptionModel.updateOne({ shopId: minaShop }, { $set: { status: minaSub?.status, endDate: minaSub?.endDate } });
+
   section('6. Money taken by hand (accounts)');
   const man = await amit.post('/admin/payments/manual', { shopId, planCode: 'monthly', reference: 'UTR998877', reason: 'Bank transfer received' });
   const pay = await SubscriptionPaymentModel.findOne({ shopId, source: 'manual' }).lean();

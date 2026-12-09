@@ -37,6 +37,7 @@ const AREAS: Readonly<Record<string, string>> = {
   'web-address': 'Settings',
   subscription: 'Settings',
   referral: 'Settings',
+  callbacks: 'Help line',
 };
 
 // Asked on a timer from every screen, so they say nothing about what the person is doing.

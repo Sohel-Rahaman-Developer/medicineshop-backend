@@ -12,6 +12,25 @@ export interface ReleaseNote {
 
 export const CHANGELOG: ReleaseNote[] = [
   {
+    version: '1.69.0',
+    date: '2026-12-09',
+    title: 'Help line: ask MedBox24 to call you back',
+    shop: [
+      'A new Help line button at the top of every screen, on phone and laptop. Pick two times in the next 7 days that suit you, check your phone number, add a short note if you like, and tap Ask for a call — MedBox24 calls you at one of the two times.',
+      'Weekdays 10 am to 7 pm show as Booked; evenings up to 10 pm and all of Saturday and Sunday are free to pick. While a request waits you see both times and can cancel it; once you are called you can ask again.',
+      'Works even when your plan has ended, so you can always reach us.',
+      'What’s new now lists only the changes in your app.',
+    ],
+    admin: [
+      'A new Call-backs page (Shops group): requests to call, earliest first, with the shop, who asked, the phone (tap to call), both times, the note and a tag when both times have passed. Super and support admins write what was said and Mark called; it goes to the admin log and the shop’s audit log. Every active super and support admin gets an email for each new request.',
+      'The shop app’s What’s new no longer shows releases that changed only the console; the console keeps the full list.',
+    ],
+    api: [
+      'GET /callbacks (next 7 days of 1-hour slots, open | booked | past, the waiting request, the owner’s phone), POST /callbacks (two open slots, phone, note; 409 while one waits; 403 in the demo shop), POST /callbacks/:id/cancel. Allowed for a read-only shop.',
+      'GET /admin/callbacks, POST /admin/callbacks/:id/done (super, support). GET /release returns only releases with shop changes.',
+    ],
+  },
+  {
     version: '1.68.0',
     date: '2026-12-09',
     title: 'Admin gets an email when a new shop signs up',
@@ -340,10 +359,11 @@ export const CHANGELOG: ReleaseNote[] = [
     version: '1.56.0',
     date: '2026-11-11',
     title: 'A blog on medbox24.in — written in the console, scheduled, with ads',
+    shopTitle: 'A blog on medbox24.in',
     shop: [
       'medbox24.in/blog in English, Hindi and Bengali: featured posts on top, topics, newest first, pages; each post with its cover, contents box, tables and pictures, share buttons, other languages and three posts to read next.',
       'Search: every post has its own title, summary, share card and article data for Google; categories and posts are in the sitemap, an RSS feed per language, and llms.txt lists the newest posts. Tag pages and empty lists stay out of search.',
-      'Ads (Google AdSense) show on blog pages only, and only once turned on in the console — never on the home page, the prices or inside the app.',
+      'Ads (Google AdSense) show on blog pages only — never on the home page, the prices or inside the app.',
       'The web address offer no longer shows “50 places left” while most places are open; the count shows once 15 or fewer remain.',
     ],
     admin: [
@@ -1752,7 +1772,7 @@ export const CHANGELOG: ReleaseNote[] = [
     date: '2026-10-13',
     title: 'Razorpay keys from the admin console',
     shopTitle: 'Online payments switch to new keys at once',
-    shop: ['A shop pays with the Razorpay account MedBox24 chooses in its console; when it switches from test to live keys, the next payment uses the new ones.'],
+    shop: ['When MedBox24 changes its payment keys, the next plan payment uses the new ones at once.'],
     admin: [
       'Money → Razorpay keys: test and live keys (key ID, key secret, webhook secret) saved here, sealed — only their last 4 characters are ever shown. Test them against Razorpay with one button.',
       'Choose which keys take payments — off, test or live — with a reason; live needs MedBox24’s legal name, address and GSTIN first. Keys in use can’t be removed.',
