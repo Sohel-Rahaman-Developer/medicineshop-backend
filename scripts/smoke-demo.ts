@@ -204,6 +204,8 @@ async function main() {
   const back = await shop('730215');
   check('the new code works', back.r.status === 200, code(back.r));
 
+  const { EmailJobModel: queued } = await import('../src/services/mail-queue.js');
+  check('the demo shop never mails the admins as a new shop', (await queued.countDocuments({ kind: 'new_shop' })) === 0);
   section('5. Platform numbers leave it out; lists mark it');
   const ov = data<{ shops: number }>(await root.get('/admin/overview'));
   check('overview: 0 shops (demo not counted)', ov.shops === 0, JSON.stringify(ov.shops));

@@ -12,6 +12,14 @@ export interface ReleaseNote {
 
 export const CHANGELOG: ReleaseNote[] = [
   {
+    version: '1.68.0',
+    date: '2026-12-09',
+    title: 'Admin gets an email when a new shop signs up',
+    shop: [],
+    admin: ['A new shop signs up → every active super and support admin gets an email at once: shop and owner name, owner email and phone, shop phone, address, drug licence and its validity, GSTIN, free trial end, how it came (partner code, referral or on its own), signup time, and a button to the shop in the console. The demo shop never sends it.'],
+    api: ['POST /shops queues a new_shop mail to the admins after the shop is made; if the mail cannot be queued the shop is still made and the error is logged.'],
+  },
+  {
     version: '1.67.2',
     date: '2026-12-05',
     title: 'Taller camera for a prescription photo on the phone',

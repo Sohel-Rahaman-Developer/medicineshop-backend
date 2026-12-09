@@ -135,6 +135,11 @@ async function main() {
   await ShopModel.updateOne({ _id: shopId }, { $set: { lastActiveAt: new Date(Date.now() - 10 * DAY) } });
   const mina = await h.signIn('mina@adm1.test');
   const minaShop = data<{ id: string }>(await mina.post('/shops', shopBody('Mina Medical Hall'))).id;
+  const { EmailJobModel: mails } = await import('../src/services/mail-queue.js');
+  const newShop = await mails.find({ kind: 'new_shop' }).lean();
+  check('a new shop mails every super and support admin — not accounts or viewer', newShop.map((m) => m.to).sort().join() === 'root@medshop.test,sara@medshop.test', JSON.stringify(newShop.map((m) => m.to)));
+  const body = newShop[0]?.text ?? '';
+  check('…with its details: shop, owner email and phone, address, licence, trial, how it came, link to the console', newShop[0]?.subject.includes('Mina Medical Hall') === true && ['Owner email: mina@adm1.test', 'Owner phone: +919830041122', '14B Park Street, Kolkata, West Bengal, 700016', 'WB/KOL/RLF20B/2021/0418', 'Free trial till', 'Came by: On its own (no code)', `/shops/${minaShop}`].every((x) => body.includes(x)), body);
   await ShopModel.updateOne({ _id: minaShop }, { $set: { lastActiveAt: new Date(Date.now() - 20 * DAY) } });
   check('ten quiet days → idle 7+ in, idle 30+ out', (await ids('seen=idle7')).includes(shopId) && !(await ids('seen=idle30')).includes(shopId));
   const byNew = await ids('sort=new');

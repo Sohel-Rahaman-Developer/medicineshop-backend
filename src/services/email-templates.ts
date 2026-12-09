@@ -386,6 +386,28 @@ Open to approve or reject (works once, ${String(r.days)} days): ${r.link}`,
   };
 }
 
+/** A new shop signed up: who, where, how it came, and one tap to open it in the console. */
+export function newShopEmail(r: { shopName: string; count: number; link: string; rows: [string, string][] }) {
+  const t = THEMES.admin;
+  const name = r.shopName.replace(/\s+/g, ' ').trim();
+  return {
+    subject: `${BRAND} — new shop: ${name}`.slice(0, 160),
+    html: shell({
+      theme: t,
+      preheader: `${name} just signed up · shop no. ${String(r.count)}`.slice(0, 140),
+      eyebrow: 'New shop',
+      title: `${name} signed up`,
+      intro: `Shop no. ${String(r.count)} on ${BRAND}. Its free trial has started.`,
+      body: `${rows(r.rows)}${button(r.link, 'Open the shop in the console', t)}${note('A call in the first days helps a new shop start billing. Its use shows on the shop page under “Is the shop using MedBox24?”.')}`,
+    }),
+    text: `${BRAND} — new shop: ${name} (no. ${String(r.count)})
+
+${r.rows.map(([k, v]) => `${k}: ${v}`).join('\n')}
+
+Open: ${r.link}`,
+  };
+}
+
 /** Ops alert to the super admins: what crossed its limit, and where to look. */
 export function monitorAlertEmail(items: { label: string; n: number; limit: number }[], windowMin: number) {
   const t = THEMES.admin;

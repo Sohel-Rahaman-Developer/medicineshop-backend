@@ -23,6 +23,8 @@ import { filesInfo, filesZipPlan, sendFilesZip } from '../attachments/files-zip'
 import { TermsAcceptanceModel } from './terms-acceptance.model';
 import { TERMS_POINTS } from './terms.content';
 import { createShopSchema, updateShopSchema, type CreateShopInput, type UpdateShopInput } from './shops.validation';
+import { mailNewShop } from './new-shop-mail';
+import { logger } from '../../config/logger';
 
 export const shopsRouter = Router();
 export const shopRouter = Router();
@@ -42,7 +44,12 @@ shopsRouter.post(
   validate({ body: createShopSchema }),
   asyncHandler(async (req: Request, res: Response) => {
     if (await originShop(req.get('origin'))) throw otherShopAddress();
-    const shop = await svc.createShop(req.auth?.userId ?? '', req.body as CreateShopInput, ctxOf(req));
+    const input = req.body as CreateShopInput;
+    const shop = await svc.createShop(req.auth?.userId ?? '', input, ctxOf(req));
+    // The shop is made either way: a mail that cannot be queued is logged, never shown to the owner.
+    await mailNewShop(shop.id, input.referralCode).catch((err: unknown) => {
+      logger.error({ err, shopId: shop.id }, 'New-shop mail to the admins failed');
+    });
     created(res, shop, 'Your shop is ready. The free trial has started.');
   }),
 );
