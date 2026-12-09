@@ -207,7 +207,7 @@ async function main() {
   const { EmailJobModel: queued } = await import('../src/services/mail-queue.js');
   check('the demo shop never mails the admins as a new shop', (await queued.countDocuments({ kind: 'new_shop' })) === 0);
   const lineDays = data<{ days: { slots: { at: string; state: string }[] }[] }>(await back.s.get('/callbacks')).days.flatMap((d) => d.slots).filter((s) => s.state === 'open');
-  const askDemo = await back.s.post('/callbacks', { phone: '98300 41122', slots: [lineDays[0]?.at, lineDays[1]?.at] });
+  const askDemo = await back.s.post('/callbacks', { phone: '98300 41122', language: 'bn', slots: [lineDays[0]?.at, lineDays[1]?.at] });
   check('Help line in the demo shop: times show, asking → 403 and no mail', lineDays.length >= 2 && askDemo.status === 403 && (await queued.countDocuments({ kind: 'callback' })) === 0, code(askDemo));
   section('5. Platform numbers leave it out; lists mark it');
   const ov = data<{ shops: number }>(await root.get('/admin/overview'));

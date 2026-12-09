@@ -185,13 +185,14 @@ async function main() {
   await SaleModel.collection.deleteMany({ _id: { $in: Object.values(billIds) } });
 
   section('5d. Help line: a shop asks for a call at two times (D119)');
-  type Line = { days: { day: string; slots: { at: string; state: string }[] }[]; active: { id: string } | null; phone: string };
+  type Line = { days: { day: string; slots: { at: string; state: string }[] }[]; active: { id: string; language: string } | null; phone: string };
   const line = data<Line>(await owner.get('/callbacks'));
   const all = line.days.flatMap((d) => d.slots);
   const open = all.filter((s) => s.state === 'open').map((s) => s.at);
   const booked = all.find((s) => s.state === 'booked')?.at ?? '';
   check('7 days of slots, nothing asked yet, the owner’s phone filled in', line.days.length === 7 && line.active === null && line.phone === '+919830041122' && open.length >= 2 && Boolean(booked), JSON.stringify({ days: line.days.length, open: open.length, booked }));
-  const pick = { phone: '98300 41122', note: 'How do I add stock from a bill?', slots: [open[1], open[0]] };
+  const pick = { phone: '98300 41122', note: 'How do I add stock from a bill?', language: 'hi', slots: [open[1], open[0]] };
+  check('no language for the call, or one not offered → 422', (await owner.post('/callbacks', { ...pick, language: undefined })).status === 422 && (await owner.post('/callbacks', { ...pick, language: 'ur' })).status === 422);
   check('one time only → 422', (await owner.post('/callbacks', { ...pick, slots: [open[0]] })).status === 422);
   check('the same time twice → 422', (await owner.post('/callbacks', { ...pick, slots: [open[0], open[0]] })).status === 422);
   check('a weekday office-hours time (booked) → 422', (await owner.post('/callbacks', { ...pick, slots: [open[0], booked] })).status === 422);
@@ -200,13 +201,14 @@ async function main() {
   check('two open times → asked, earliest first, phone saved as +91', asked.status === 201 && cb.slots[0] === open[0] && cb.phone === '+919830041122', code(asked));
   const cbMail = await mails.find({ kind: 'callback' }).lean();
   check('every super and support admin gets an email — not accounts or viewer', cbMail.map((m) => m.to).sort().join() === 'root@medshop.test,sara@medshop.test', JSON.stringify(cbMail.map((m) => m.to)));
-  check('…with shop, number, both times and what it is about', ['Shop: Shri Ram Medical Store', 'Call on: +919830041122', 'First time:', 'Or:', 'About: How do I add stock from a bill?', '/callbacks'].every((x) => cbMail[0]?.text.includes(x)), cbMail[0]?.text);
+  check('…with shop, number, the language, both times and what it is about', ['Shop: Shri Ram Medical Store', 'Call on: +919830041122', 'Speak in: Hindi', 'First time:', 'Or:', 'About: How do I add stock from a bill?', '/callbacks'].every((x) => cbMail[0]?.text.includes(x)), cbMail[0]?.text);
   check('asking again while one waits → 409', (await owner.post('/callbacks', pick)).status === 409);
-  check('the shop sees what it asked', data<Line>(await owner.get('/callbacks')).active?.id === cb.id);
+  const seen = data<Line>(await owner.get('/callbacks')).active;
+  check('the shop sees what it asked, in Hindi', seen?.id === cb.id && seen.language === 'hi', JSON.stringify(seen));
   mina.shopId = minaShop;
   check('another shop can’t cancel it → 404', (await mina.post(`/callbacks/${cb.id}/cancel`, {})).status === 404);
-  const cbList = data<{ open: { id: string; phone: string }[] }>(await vee.get('/admin/callbacks'));
-  check('the console lists it with the number (viewer reads too)', cbList.open.some((c) => c.id === cb.id && c.phone === '+919830041122'));
+  const cbList = data<{ open: { id: string; phone: string; language: string }[] }>(await vee.get('/admin/callbacks'));
+  check('the console lists it with the number and language (viewer reads too)', cbList.open.some((c) => c.id === cb.id && c.phone === '+919830041122' && c.language === 'hi'));
   check('a viewer can’t mark it called → 403; no outcome → 422', (await vee.post(`/admin/callbacks/${cb.id}/done`, { outcome: 'Called' })).status === 403 && (await sara.post(`/admin/callbacks/${cb.id}/done`, { outcome: '' })).status === 422);
   const called = await sara.post(`/admin/callbacks/${cb.id}/done`, { outcome: 'Showed how to read a supplier bill' });
   check('support marks it called: who and what came of it, in both audit logs', called.status === 200 && data<{ status: string; doneBy: string }>(called).doneBy === 'Sara' && Boolean(await AdminAuditModel.exists({ action: 'callback_done', shopId })) && Boolean(await AuditLogModel.exists({ shopId, text: { $regex: 'called the shop back' } })), code(called));

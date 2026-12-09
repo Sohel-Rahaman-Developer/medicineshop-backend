@@ -1,4 +1,5 @@
 import { Schema, model, type InferSchemaType } from 'mongoose';
+import { LANGS } from '../ask/lang';
 
 export const CALLBACK_STATUSES = ['open', 'done', 'cancelled'] as const;
 export type CallbackStatus = (typeof CALLBACK_STATUSES)[number];
@@ -12,6 +13,7 @@ const callbackSchema = new Schema(
     userName: { type: String, required: true },
     phone: { type: String, required: true },
     note: { type: String, default: '' },
+    language: { type: String, enum: LANGS, required: true, default: 'en' },
     slots: { type: [{ type: Date, required: true }], required: true },
     status: { type: String, enum: CALLBACK_STATUSES, required: true, default: 'open' },
     doneBy: { type: String },

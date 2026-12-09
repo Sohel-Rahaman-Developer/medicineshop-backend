@@ -12,6 +12,14 @@ export interface ReleaseNote {
 
 export const CHANGELOG: ReleaseNote[] = [
   {
+    version: '1.69.1',
+    date: '2026-12-09',
+    title: 'Help line: pick the language for the call',
+    shop: ['Help line: choose English, Hindi or Bengali for the call. It starts on the language you use in the app; while you wait it says which language we will speak in.'],
+    admin: ['Call-backs: each request shows “Speak in English / Hindi / Bengali”, and the email has a “Speak in” line.'],
+    api: ['POST /callbacks needs language (en | hi | bn); every call-back returns it. Requests from before have English.'],
+  },
+  {
     version: '1.69.0',
     date: '2026-12-09',
     title: 'Help line: ask MedBox24 to call you back',
