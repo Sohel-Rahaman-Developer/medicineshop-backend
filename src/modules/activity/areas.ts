@@ -30,6 +30,7 @@ const AREAS: Readonly<Record<string, string>> = {
   staff: 'Staff',
   roles: 'Staff',
   payroll: 'Staff',
+  attendance: 'Staff',
   ask: 'Ask AI',
   ai: 'Ask AI',
   shop: 'Settings',

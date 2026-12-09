@@ -4,7 +4,7 @@ import { env, isProd } from './config/env';
 import { logger } from './config/logger';
 import { startScheduler, stopScheduler } from './modules/notifications/jobs';
 import { backfillFreeForLife } from './modules/webaddress/free-for-life';
-import { bringOwnersForward } from './modules/roles/roles.service';
+import { bringAttendanceForward, bringOwnersForward } from './modules/roles/roles.service';
 import { backfillActivity } from './modules/activity/activity.service';
 
 async function main() {
@@ -14,6 +14,7 @@ async function main() {
   await backfillActivity().then((r) => { if (r.shops || r.users) logger.info(`Activity: ${String(r.shops)} shops got a last-active date, ${String(r.users)} users a sign-in count`); }, (err: unknown) => { logger.error({ err }, 'Activity backfill failed'); });
 
   await bringOwnersForward().then((n) => { if (n) logger.info(`Payroll: ${String(n)} owner roles can now use it`); }, (err: unknown) => { logger.error({ err }, 'Owner roles update failed'); });
+  await bringAttendanceForward().then((n) => { if (n) logger.info(`Attendance: ${String(n)} roles and people can mark it`); }, (err: unknown) => { logger.error({ err }, 'Attendance roles update failed'); });
 
   const app = createApp();
   const ready = () => {

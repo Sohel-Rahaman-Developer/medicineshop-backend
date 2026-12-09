@@ -27,7 +27,7 @@ const todayIso = () => new Date(Date.now() + IST).toISOString().slice(0, 10);
 async function main() {
   const h = await startHarness();
   const { RoleModel } = await import('../src/modules/roles/role.model.js');
-  const { bringOwnersForward } = await import('../src/modules/roles/roles.service.js');
+  const { bringAttendanceForward, bringOwnersForward } = await import('../src/modules/roles/roles.service.js');
   const { SubscriptionModel } = await import('../src/modules/subscription/subscription.model.js');
   const { forgetPlanFeatures } = await import('../src/modules/subscription/plan-access.js');
   const { AuditLogModel } = await import('../src/modules/audit/audit.model.js');
@@ -84,7 +84,7 @@ async function main() {
   check('three people: a monthly pharmacist, a monthly one with PF, a day wage', Boolean(ramesh && meera && babu));
 
   section('3. Attendance');
-  const mark = (employeeId: string, day: string, m: string) => owner.put('/payroll/attendance', { employeeId, day, mark: m });
+  const mark = (employeeId: string, day: string, m: string) => owner.put('/attendance', { employeeId, day, mark: m });
   const tomorrow = new Date(Date.now() + IST + 86_400_000).toISOString().slice(0, 10);
   check('a day still to come → 422', (await mark(ramesh, tomorrow, 'absent')).status === 422);
   check('Extra day on a working day → 422; Absent on his Sunday → 422', (await mark(ramesh, work[0] ?? '', 'extra')).status === 422 && (await mark(ramesh, sundays[0] ?? '', 'absent')).status === 422);
@@ -93,12 +93,30 @@ async function main() {
   check('2 absent, a half day and an extra Sunday for Ramesh; Babu absent once', marks.every((r) => r.status === 200), marks.map(code).join());
   await mark(ramesh, work[4] ?? '', 'leave');
   await mark(ramesh, work[4] ?? '', 'present');
-  const sheet = data<{ rows: { id: string; mark: string | null; off: boolean }[] }>(await owner.get(`/payroll/day?day=${work[0] ?? ''}`));
+  const sheet = data<{ rows: { id: string; mark: string | null; off: boolean }[] }>(await owner.get(`/attendance/day?day=${work[0] ?? ''}`));
   check('the day sheet: Ramesh absent, the others present', sheet.rows.find((r) => r.id === ramesh)?.mark === 'absent' && sheet.rows.find((r) => r.id === meera)?.mark === null && sheet.rows.length === 3);
-  const sunSheet = data<{ rows: { id: string; mark: string | null; off: boolean }[] }>(await owner.get(`/payroll/day?day=${sundays[0] ?? ''}`));
+  const sunSheet = data<{ rows: { id: string; mark: string | null; off: boolean }[] }>(await owner.get(`/attendance/day?day=${sundays[0] ?? ''}`));
   check('his Sunday shows as his weekly off, worked as an extra day', sunSheet.rows.find((r) => r.id === ramesh)?.off === true && sunSheet.rows.find((r) => r.id === ramesh)?.mark === 'extra');
-  const audits = await AuditLogModel.find({ shopId: shop1, module: 'payroll', text: /marked Ramesh Das/ }).lean();
+  const audits = await AuditLogModel.find({ shopId: shop1, module: 'attendance', text: /marked Ramesh Das/ }).lean();
   check('each change is in the audit log; back to present says what it was', audits.length === 6 && audits.some((a) => /marked Ramesh Das present .* \(was on paid leave\)/.test(a.text)), audits.map((a) => a.text).join(' | '));
+
+  section('3b. Attendance is its own screen and permission');
+  interface AttMonth { people: { id: string; locked: boolean; counts: Record<string, number>; days: { day: string; mark: string | null; off: boolean }[] }[] }
+  const sheetM = await owner.get(`/attendance/month?month=${M}`);
+  const ra = data<AttMonth>(sheetM).people.find((p) => p.id === ramesh);
+  check(`the month: Ramesh ${String(work.length - 3)} present, 2 absent, 1 half, 1 extra, ${String(sundays.length - 1)} off — and no pay in it`, ra?.counts.present === work.length - 3 && ra.counts.absent === 2 && ra.counts.half === 1 && ra.counts.extra === 1 && ra.counts.off === sundays.length - 1 && ra.days.length === len && !/"pay"|"net"|"dayRate"|"earned"/.test(JSON.stringify(sheetM.json.data)), JSON.stringify(ra?.counts));
+  const mm2 = await manager.put('/attendance', { employeeId: meera, day: work[5], mark: 'absent' });
+  const back = await manager.put('/attendance', { employeeId: meera, day: work[5], mark: 'present' });
+  check('the manager marks attendance (and opens the day and the month) but payroll stays 403', mm2.status === 200 && back.status === 200 && (await manager.get(`/attendance/day?day=${work[5] ?? ''}`)).status === 200 && (await manager.get(`/attendance/month?month=${M}`)).status === 200 && (await manager.get(`/payroll/month?month=${M}`)).status === 403, `${code(mm2)} ${code(back)}`);
+  check('the cashier: attendance 403 both ways', (await cashier.get(`/attendance/day?day=${work[5] ?? ''}`)).status === 403 && (await cashier.put('/attendance', { employeeId: meera, day: work[5], mark: 'absent' })).status === 403);
+  check('the old payroll attendance routes are gone → 404', (await owner.get(`/payroll/day?day=${work[0] ?? ''}`)).status === 404 && (await owner.put('/payroll/attendance', { employeeId: ramesh, day: work[0], mark: 'absent' })).status === 404);
+  const night = data<{ id: string }>(await owner.post('/roles', { name: 'Night shift', color: '#0ea5e9', permissions: { payroll: ['view', 'create'] }, scopes: {} })).id;
+  await RoleModel.updateMany({ shopId: shop1 }, { $unset: { 'permissions.attendance': 1 } });
+  check('roles from before Attendance: the owner can’t open it…', (await owner.get(`/attendance/day?day=${work[0] ?? ''}`)).status === 403);
+  const gave = await bringAttendanceForward();
+  const after = await RoleModel.find({ shopId: shop1 }).lean();
+  const has = (pick: (r: (typeof after)[number]) => boolean) => ((after.find(pick)?.permissions as Record<string, string[] | undefined>).attendance ?? []).join();
+  check('…the start-up step gives view + mark to Owner, Manager and a role that could mark it in Payroll — not the cashier — once', gave >= 3 && has((r) => r.systemKey === 'owner') === 'view,create' && has((r) => r.systemKey === 'manager') === 'view,create' && has((r) => String(r._id) === night) === 'view,create' && has((r) => r.systemKey === 'cashier') === '' && (await bringAttendanceForward()) === 0 && (await owner.get(`/attendance/day?day=${work[0] ?? ''}`)).status === 200, String(gave));
 
   section('4. The month worked out');
   const r1 = (await rowOf(ramesh))?.calc;
@@ -198,7 +216,7 @@ async function main() {
   const left = await owner.put(`/payroll/employees/${babu}`, person({ name: 'Babu (delivery)', job: 'Delivery', payKind: 'day', pay: 50_000, weeklyOff: [], paidLeaves: 0, leftOn: `${M}-10` }));
   const b2 = (await rowOf(babu))?.calc;
   check('Babu left on the 10th: 10 days − 1 absent = 9 × ₹500', left.status === 200 && b2?.earned === 450_000, `${code(left)} ${JSON.stringify(b2)}`);
-  check('…and he is off the sheet after that', !data<{ rows: { id: string }[] }>(await owner.get(`/payroll/day?day=${M}-20`)).rows.some((r) => r.id === babu));
+  check('…and he is off the sheet after that', !data<{ rows: { id: string }[] }>(await owner.get(`/attendance/day?day=${M}-20`)).rows.some((r) => r.id === babu));
 
   const leaver = data<{ id: string }>(await owner.post('/payroll/employees', person({ name: 'Kiran Roy', weeklyOff: [], paidLeaves: 0, leftOn: today }))).id;
   const kRow = data<Month>(await owner.get(`/payroll/month?month=${thisMonth}`)).rows.find((r) => r.employee.id === leaver);
@@ -250,7 +268,7 @@ async function main() {
   const other = await h.signIn('gita@pay2.test');
   other.shopId = data<{ id: string }>(await other.post('/shops', shopBody('Lake Road Pharmacy'))).id;
   check('their owner opens Ramesh → 404; their month is empty', (await other.get(`/payroll/employees/${ramesh}/month?month=${M}`)).status === 404 && data<Month>(await other.get(`/payroll/month?month=${M}`)).rows.length === 0);
-  check('…and can’t mark him → 404', (await other.put('/payroll/attendance', { employeeId: ramesh, day: work[0], mark: 'absent' })).status === 404);
+  check('…and can’t mark him → 404', (await other.put('/attendance', { employeeId: ramesh, day: work[0], mark: 'absent' })).status === 404);
 
   section('11. Basic: payroll is locked');
   await seedBasic();

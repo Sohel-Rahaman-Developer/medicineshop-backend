@@ -14,7 +14,7 @@ import { ShopModel } from '../shops/shop.model';
 import { UserModel } from '../user/user.model';
 import { addExpense, dropExpense } from '../expenses/expenses.service';
 import type { Actor } from '../user/actor';
-import { lastDayOf, salaryFor, type CalcPerson, type Salary } from './payroll.calc';
+import { lastDayOf, monthDays, salaryFor, type CalcPerson, type Salary } from './payroll.calc';
 import { AttendanceModel, EmployeeModel, PayEntryModel, PayrollSettingModel, type DayBasis, type Employee, type Mark, type PayEntry } from './payroll.model';
 import type { AdvanceInput, BonusInput, EmployeeInput, MarkInput, PayInput, PfInput } from './payroll.validation';
 import { queueMail } from '../../services/mail-queue';
@@ -249,6 +249,26 @@ export async function day(t: TenantContext, d: string) {
   return { day: d, rows: people.map((e) => ({ id: String(e._id), name: e.name, job: e.job, off: e.weeklyOff.includes(weekday), mark: mark.get(String(e._id)) ?? null, locked: locked.has(String(e._id)) })) };
 }
 
+/** A month's attendance for everyone working here in it — no pay, for the Attendance screen. */
+export async function attendanceMonth(t: TenantContext, m: string, now = new Date()) {
+  const today = istIsoDay(now);
+  const people = await EmployeeModel.find({ shopId: t.shopId, joinedOn: { $lte: atIst(lastDayOf(m)) }, $or: [{ leftOn: null }, { leftOn: { $gte: atIst(`${m}-01`) } }] }).sort({ name: 1 }).lean<Lean[]>();
+  const ids = people.map((p) => p._id);
+  const [marks, paid] = await Promise.all([marksOf(t, ids, m), PayEntryModel.find({ shopId: t.shopId, employeeId: { $in: ids }, month: m, kind: 'salary', status: 'active' }).select('employeeId').lean<Entry[]>()]);
+  const locked = new Set(paid.map((p) => String(p.employeeId)));
+  return {
+    month: m,
+    today,
+    people: people.map((e) => {
+      const days = monthDays(m, person(e), marks.get(String(e._id)) ?? new Map<string, Mark>());
+      const done = days.filter((d) => d.employed && d.day <= today);
+      const n = (k: Mark) => done.filter((d) => d.mark === k).length;
+      const counts = { present: done.filter((d) => !d.off && !d.mark).length, absent: n('absent'), half: n('half'), leave: n('leave'), extra: n('extra'), off: done.filter((d) => d.off && !d.mark).length };
+      return { id: String(e._id), name: e.name, job: e.job, weeklyOff: e.weeklyOff, locked: locked.has(String(e._id)), counts, days };
+    }),
+  };
+}
+
 const MARK_TEXT: Record<Mark | 'present', string> = { present: 'present', absent: 'absent', half: 'on a half day', leave: 'on paid leave', extra: 'on an extra day' };
 
 export async function mark(t: TenantContext, actor: Actor, input: MarkInput, now = new Date(), ip?: string) {
@@ -264,7 +284,7 @@ export async function mark(t: TenantContext, actor: Actor, input: MarkInput, now
     const was = (await AttendanceModel.findOne({ shopId: t.shopId, employeeId: e._id, day: input.day }).session(session).lean())?.mark ?? 'present';
     if (input.mark === 'present') await AttendanceModel.deleteOne({ shopId: t.shopId, employeeId: e._id, day: input.day }, { session });
     else await AttendanceModel.updateOne({ shopId: t.shopId, employeeId: e._id, day: input.day }, { $set: { mark: input.mark, byName: actor.name } }, { upsert: true, session });
-    if (was !== input.mark) await audit({ shopId: t.shopId, userId: actor.id, userName: actor.name, action: 'update', module: 'payroll', entityId: String(e._id), entityName: e.name, text: `${actor.name} marked ${e.name} ${MARK_TEXT[input.mark]} on ${dayName(input.day)}${was === 'present' ? '' : ` (was ${MARK_TEXT[was]})`}`, ip }, session);
+    if (was !== input.mark) await audit({ shopId: t.shopId, userId: actor.id, userName: actor.name, action: 'update', module: 'attendance', entityId: String(e._id), entityName: e.name, text: `${actor.name} marked ${e.name} ${MARK_TEXT[input.mark]} on ${dayName(input.day)}${was === 'present' ? '' : ` (was ${MARK_TEXT[was]})`}`, ip }, session);
     return { id: String(e._id), day: input.day, mark: input.mark === 'present' ? null : input.mark, off };
   });
 }

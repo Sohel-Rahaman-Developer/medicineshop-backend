@@ -26,10 +26,6 @@ payrollRouter.put('/settings', edit, validate({ body: settingsSchema }), asyncHa
 }));
 
 payrollRouter.get('/month', view, validate({ query: monthQuery }), asyncHandler(async (req: Request, res: Response) => { fetched(res, await svc.month(tenantOf(req), (req.query as unknown as { month: string }).month)); }));
-payrollRouter.get('/day', view, validate({ query: dayQuery }), asyncHandler(async (req: Request, res: Response) => { fetched(res, await svc.day(tenantOf(req), (req.query as unknown as { day: string }).day)); }));
-payrollRouter.put('/attendance', add, validate({ body: markSchema }), asyncHandler(async (req: Request, res: Response) => {
-  sent(res, await svc.mark(tenantOf(req), await actorOf(req), req.body as MarkInput, new Date(), req.ip), 'Attendance saved');
-}));
 
 payrollRouter.post('/employees', add, validate({ body: employeeSchema }), asyncHandler(async (req: Request, res: Response) => {
   const e = await svc.createEmployee(tenantOf(req), await actorOf(req), req.body as EmployeeInput, req.ip);
@@ -80,4 +76,14 @@ payrollRouter.post('/entries/:id/email', add, notInDemo, validate({ params: idPa
 }));
 payrollRouter.delete('/entries/:id', undo, validate({ params: idParams, body: removeSchema }), asyncHandler(async (req: Request, res: Response) => {
   sent(res, await svc.removeEntry(tenantOf(req), await actorOf(req), idOf(req), (req.body as { reason: string }).reason, req.ip), 'Undone');
+}));
+
+// Attendance is its own screen and permission: marking a day never shows anyone's pay.
+export const attendanceRouter = Router();
+attendanceRouter.use(shopAuth, needFeature('payroll'));
+const see = requirePermission('attendance', 'view');
+attendanceRouter.get('/day', see, validate({ query: dayQuery }), asyncHandler(async (req: Request, res: Response) => { fetched(res, await svc.day(tenantOf(req), (req.query as unknown as { day: string }).day)); }));
+attendanceRouter.get('/month', see, validate({ query: monthQuery }), asyncHandler(async (req: Request, res: Response) => { fetched(res, await svc.attendanceMonth(tenantOf(req), (req.query as unknown as { month: string }).month)); }));
+attendanceRouter.put('/', requirePermission('attendance', 'create'), validate({ body: markSchema }), asyncHandler(async (req: Request, res: Response) => {
+  sent(res, await svc.mark(tenantOf(req), await actorOf(req), req.body as MarkInput, new Date(), req.ip), 'Attendance saved');
 }));

@@ -12,6 +12,19 @@ export interface ReleaseNote {
 
 export const CHANGELOG: ReleaseNote[] = [
   {
+    version: '1.70.0',
+    date: '2026-12-09',
+    title: 'Attendance: its own menu',
+    shop: [
+      'Attendance is now its own menu (Shop → Attendance), apart from Payroll. Day shows everyone working here, one card each: tap Absent, Half day or Leave — on a weekly off, Extra day. Everyone else is present by itself.',
+      'Built for the phone: big one-tap buttons, ‹ › to go to another day (or tap the date), and a line with how many are present, absent and off.',
+      'Month shows each person’s days on a calendar with the count; tap a day to change it. A month whose salary is paid stays locked.',
+      'Attendance is a separate permission in Roles: the Owner and the Manager have it, so a manager can mark days without seeing anyone’s pay. Payroll keeps the salary and shows the days read-only, with a link to Attendance.',
+    ],
+    admin: [],
+    api: ['GET /attendance/day, GET /attendance/month (days and counts, no pay), PUT /attendance — permission “attendance” (view, create). PUT /payroll/attendance and GET /payroll/day are gone. On start-up, Owner and Manager roles, and any role or person that could mark attendance in Payroll, get Attendance view + create once.'],
+  },
+  {
     version: '1.69.2',
     date: '2026-12-09',
     title: 'Payroll: simpler to use',

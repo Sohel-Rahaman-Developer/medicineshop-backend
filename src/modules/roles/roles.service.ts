@@ -89,3 +89,12 @@ export async function bringOwnersForward() {
   const r = await RoleModel.updateMany({ systemKey: 'owner', 'permissions.payroll': { $exists: false } }, { $set: { 'permissions.payroll': ['view', 'create', 'edit', 'delete'] } }).setOptions({ crossTenant: true });
   return r.modifiedCount;
 }
+
+/** Attendance left Payroll: Owner, Manager and whoever could mark it before keep marking it, once. */
+export async function bringAttendanceForward() {
+  const vc = ['view', 'create'];
+  const none = { 'permissions.attendance': { $exists: false } };
+  const roles = await RoleModel.updateMany({ ...none, $or: [{ systemKey: { $in: ['owner', 'manager'] } }, { 'permissions.payroll': 'create' }] }, { $set: { 'permissions.attendance': vc } }).setOptions({ crossTenant: true });
+  const people = await MembershipModel.updateMany({ 'grants.payroll': 'create', 'grants.attendance': { $exists: false } }, { $set: { 'grants.attendance': vc } }).setOptions({ crossTenant: true });
+  return roles.modifiedCount + people.modifiedCount;
+}

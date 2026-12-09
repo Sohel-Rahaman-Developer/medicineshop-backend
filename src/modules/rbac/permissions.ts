@@ -3,7 +3,7 @@ import { AppError } from '../../core/errors';
 
 export const MODULES = [
   'dashboard', 'pos', 'sales', 'purchases', 'products', 'stock', 'suppliers', 'customers',
-  'loyalty', 'expenses', 'reports', 'staff', 'roles', 'settings', 'subscription', 'notifications', 'payroll',
+  'loyalty', 'expenses', 'reports', 'staff', 'roles', 'settings', 'subscription', 'notifications', 'payroll', 'attendance',
 ] as const;
 export const ACTIONS = ['view', 'create', 'edit', 'delete', 'export', 'approve'] as const;
 
@@ -29,13 +29,13 @@ export const SYSTEM_ROLES: Record<SystemRoleKey, { name: string; color: string; 
   owner: {
     name: 'Owner',
     color: '#0fb5a8',
-    permissions: expand({ dashboard: 'V', pos: 'VC', sales: 'VCEDXA', purchases: 'VCEDXA', products: 'VCEDX', stock: 'VCEDXA', suppliers: 'VCEDX', customers: 'VCEDX', loyalty: 'VCEDX', expenses: 'VCEDX', reports: 'VX', staff: 'VCEDX', roles: 'VCED', settings: 'VCED', subscription: 'VCED', notifications: 'VE', payroll: 'VCED' }),
+    permissions: expand({ dashboard: 'V', pos: 'VC', sales: 'VCEDXA', purchases: 'VCEDXA', products: 'VCEDX', stock: 'VCEDXA', suppliers: 'VCEDX', customers: 'VCEDX', loyalty: 'VCEDX', expenses: 'VCEDX', reports: 'VX', staff: 'VCEDX', roles: 'VCED', settings: 'VCED', subscription: 'VCED', notifications: 'VE', payroll: 'VCED', attendance: 'VC' }),
     scopes: {},
   },
   manager: {
     name: 'Manager',
     color: '#6366f1',
-    permissions: expand({ dashboard: 'V', pos: 'VC', sales: 'VCEXA', purchases: 'VCEXA', products: 'VCEDX', stock: 'VCEXA', suppliers: 'VCEX', customers: 'VCEX', loyalty: 'VCEX', expenses: 'VCEX', reports: 'VX', staff: 'VCE', roles: 'VE', settings: 'VE', subscription: 'V', notifications: 'VE' }),
+    permissions: expand({ dashboard: 'V', pos: 'VC', sales: 'VCEXA', purchases: 'VCEXA', products: 'VCEDX', stock: 'VCEXA', suppliers: 'VCEX', customers: 'VCEX', loyalty: 'VCEX', expenses: 'VCEX', reports: 'VX', staff: 'VCE', roles: 'VE', settings: 'VE', subscription: 'V', notifications: 'VE', attendance: 'VC' }),
     scopes: {},
   },
   cashier: {
