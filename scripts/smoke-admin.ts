@@ -365,6 +365,28 @@ async function main() {
   const a3 = await checkAlerts(new Date(T.getTime() + 2 * 60_000));
   check('nothing new → no new email', a3.length === 0 && (await EmailJobModel.countDocuments({ kind: 'monitor_alert' })) === 2);
   check('an hour later the window is clear → quiet', (await checkAlerts(new Date(T.getTime() + 60 * 60_000))).length === 0);
+  // v1.72.0: one more address gets a copy of every mail to the platform team.
+  const cur = data<Record<string, unknown>>(await root.get('/admin/settings'));
+  const withCopy = (mailCopy: string) => root.put('/admin/settings', { settings: { ...cur, mailCopy }, reason: 'Copy of admin mail' });
+  check('a copy address that is not an email → 422 on that field', JSON.stringify((await withCopy('owner at gmail')).json.error?.details ?? '').includes('mailCopy'));
+  check('copy address saved in lower case', (await withCopy('Owner.Copy@MedShop.test')).status === 200 && data<{ mailCopy: string }>(await root.get('/admin/settings')).mailCopy === 'owner.copy@medshop.test');
+  check('the copy address is never on the public /platform', !JSON.stringify(data(await h.client().get('/platform'))).includes('owner.copy'));
+  const T2 = new Date(T.getTime() + 3 * 60 * 60_000);
+  await EmailJobModel.deleteMany({ kind: 'monitor_alert' });
+  await signal('webhook_bad_signature', T2);
+  await checkAlerts(T2);
+  const copied = (await EmailJobModel.find({ kind: 'monitor_alert' }).lean()).map((m) => m.to).sort();
+  check('an alert → the super admin and the copy address', copied.join() === 'owner.copy@medshop.test,root@medshop.test', copied.join());
+  await EmailJobModel.deleteMany({ kind: 'new_shop' });
+  await (await h.signIn('copy@adm3.test')).post('/shops', shopBody('Copy Test Pharmacy'));
+  const shopCopies = (await EmailJobModel.find({ kind: 'new_shop' }).lean()).map((m) => m.to).sort();
+  check('a new shop → super, support and the copy address', shopCopies.join() === 'owner.copy@medshop.test,root@medshop.test,sara@medshop.test', shopCopies.join());
+  await withCopy('ROOT@medshop.test');
+  await EmailJobModel.deleteMany({ kind: 'new_shop' });
+  await (await h.signIn('copy2@adm3.test')).post('/shops', shopBody('Copy Two Pharmacy'));
+  const once = (await EmailJobModel.find({ kind: 'new_shop' }).lean()).map((m) => m.to).sort();
+  check('a copy address that is already an admin gets one mail, not two', once.join() === 'root@medshop.test,sara@medshop.test', once.join());
+  check('copy cleared', (await withCopy('')).status === 200);
   const sig = data<{ signals: { kind: string; last24h: number; limit: number }[] }>(await vee.get('/admin/health')).signals;
   check('health lists every signal with its limit and 24-hour count', sig.length === 14 && sig.find((s) => s.kind === 'autopay_stop_fail')?.limit === 1 && sig.find((s) => s.kind === 'ai_paused')?.limit === 1 && sig.find((s) => s.kind === 'ai_credit_low')?.limit === 1 && sig.find((s) => s.kind === 'ai_fail')?.limit === 3 && sig.find((s) => s.kind === 'demo_locked')?.limit === 1 && sig.find((s) => s.kind === 'ask_budget')?.limit === 1 && (sig.find((s) => s.kind === 'admin_login_fail')?.last24h ?? 0) >= 1, JSON.stringify(sig));
 

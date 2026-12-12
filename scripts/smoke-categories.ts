@@ -122,6 +122,11 @@ async function main() {
   check('an admin disabled after the email can’t use the link → 403', (await link.post(`/public/category-requests/${orthoAsha}`, { decision: 'approve' })).status === 403);
   await a.post('/categories', { name: 'Gloves box' });
   check('a disabled admin gets no new email', (await EmailJobModel.countDocuments({ kind: 'category_request', text: /Gloves box/ })) === 1);
+  const { PlatformSettingsModel } = await import('../src/modules/admin/admin.model.js');
+  await PlatformSettingsModel.updateOne({ _id: 'platform' }, { $set: { mailCopy: 'owner.copy@cat.test' } }, { upsert: true });
+  await a.post('/categories', { name: 'Knee cap' });
+  const copy = await EmailJobModel.findOne({ kind: 'category_request', text: /Knee cap/, to: 'owner.copy@cat.test' }).lean();
+  check('the copy address gets it too, with the console link — no one-time approve link', Boolean(copy) && copy?.text.includes('/categories') === true && !copy.text.includes('category-request/'), copy?.text);
 
   await h.close();
   finish();

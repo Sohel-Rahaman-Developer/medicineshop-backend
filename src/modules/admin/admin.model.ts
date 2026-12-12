@@ -81,6 +81,8 @@ const platformSchema = new Schema(
     supportPhone: { type: String, default: '' },
     /** Complaints and the report reward, by WhatsApp message only: digits with the country code; empty = hidden. */
     whatsapp: { type: String, default: '' },
+    /** Every mail to the platform team also goes here (never sign-in codes); empty = none. */
+    mailCopy: { type: String, default: '' },
     /** Shown on the public Terms, Privacy and Contact pages. */
     legalName: { type: String, default: '' },
     address: { type: String, default: '' },

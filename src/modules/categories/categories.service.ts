@@ -6,6 +6,7 @@ import type { TenantContext } from '../../core/middleware/tenant';
 import { categoryRequestEmail } from '../../services/email-templates';
 import { queueMail } from '../../services/mail-queue';
 import { AdminAuditModel, AdminUserModel } from '../admin/admin.model';
+import { adminInboxes } from '../admin/admin-inbox';
 import { audit } from '../audit/audit.model';
 import { emit } from '../notifications/notifications.service';
 import { ProductModel } from '../products/product.model';
@@ -61,7 +62,7 @@ export async function create(t: TenantContext, actor: Actor, name: string, ip?: 
     return { status: 'pending', name: known.name, already: true };
   }
 
-  const admins = await AdminUserModel.find({ role: 'super', status: 'active' }).select('email').lean();
+  const { admins, copy } = await adminInboxes(['super']);
   const tokens = admins.map((a) => ({ adminId: a._id, email: a.email, token: randomBytes(24).toString('base64url') }));
   const req = await CategoryRequestModel.create({ name, key, shops: [asker], links: tokens.map((x) => ({ adminId: x.adminId, hash: hashOf(x.token) })), linksExpire: new Date(Date.now() + LINK_DAYS * 86_400_000) }).catch((err: unknown) => {
     // Two shops asking at the same moment: the second joins the first.
@@ -76,6 +77,8 @@ export async function create(t: TenantContext, actor: Actor, name: string, ip?: 
     const mail = categoryRequestEmail({ name, shopName: asker.shopName, userName: actor.name, link: `${env.ADMIN_APP_URL}/category-request/${x.token}`, days: LINK_DAYS });
     await queueMail({ kind: 'category_request', to: x.email, ...mail });
   }
+  // The copy opens the console's Categories page: an approve link stays with the admin it was made for.
+  if (copy) await queueMail({ kind: 'category_request', to: copy, ...categoryRequestEmail({ name, shopName: asker.shopName, userName: actor.name, link: `${env.ADMIN_APP_URL}/categories` }) });
   await audit({ shopId: t.shopId, userId: actor.id, userName: actor.name, action: 'create', module: 'products', entityId: String(req._id), entityName: name, text: `${actor.name} asked MedBox24 for a new product category ${name}`, ip });
   return { status: 'pending', name, already: false };
 }

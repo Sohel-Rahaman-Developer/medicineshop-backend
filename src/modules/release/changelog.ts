@@ -12,6 +12,20 @@ export interface ReleaseNote {
 
 export const CHANGELOG: ReleaseNote[] = [
   {
+    version: '1.72.0',
+    date: '2026-12-12',
+    title: 'Shop guide — what to do in the shop, step by step',
+    shop: [
+      'New in the menu: “Shop guide”. It explains the shop’s work job by job — day one (shop details, racks, medicines, opening stock, suppliers, staff), every day (bills, returns, udhaar, orders, purchases, attendance, day close), every week, every month and now and then. Nothing else in the app changes.',
+      'Each job has why, numbered steps with the exact buttons to tap, a tip, and an “Open” button that takes you to that screen.',
+      'A part for when something goes wrong: a wrong bill, a purchase entered wrong, bad stock from the supplier, no internet, stock that doesn’t match the shelf, a batch to stop, cash short at day close, a forgotten PIN — each with the way out.',
+      'In English, Hindi and Bengali. Search finds a job even with an English word while reading Hindi or Bengali.',
+      'The ? help on a screen now lists that screen’s jobs from the guide, and has a “Shop guide” link.',
+    ],
+    admin: ['Settings → Support contacts: “Copy every admin email to” — new shops, Help line calls, category requests, alerts and AI credit notices also go to this address (once, even if it is an admin). Sign-in codes never do.'],
+    api: [],
+  },
+  {
     version: '1.71.1',
     date: '2026-12-12',
     title: 'Updates say sorry',

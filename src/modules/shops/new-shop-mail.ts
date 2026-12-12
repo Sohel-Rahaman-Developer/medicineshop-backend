@@ -3,7 +3,7 @@ import { env } from '../../config/env';
 import { newShopEmail } from '../../services/email-templates';
 import { queueMail } from '../../services/mail-queue';
 import { dayLabel, istClock } from '../../utils/date';
-import { AdminUserModel } from '../admin/admin.model';
+import { adminEmails } from '../admin/admin-inbox';
 import { staffByCode } from '../field/field.service';
 import { ReferralModel } from '../referral/referral.model';
 import { SubscriptionModel } from '../subscription/subscription.model';
@@ -20,7 +20,7 @@ export async function mailNewShop(shopId: string, code: string | undefined, now 
   const [owner, sub, admins, count, referral, partner] = await Promise.all([
     UserModel.findById(shop.ownerUserId).select('name email phone').lean(),
     SubscriptionModel.findOne({ shopId: id }).select('endDate').lean(),
-    AdminUserModel.find({ role: { $in: ['super', 'support'] }, status: 'active' }).select('email').lean(),
+    adminEmails(['super', 'support']),
     ShopModel.countDocuments({ demo: { $ne: true }, mainShopId: { $exists: false } }),
     ReferralModel.findOne({ refereeShopId: id }).select('referrerShopId').lean(),
     code ? staffByCode(code) : Promise.resolve(null),
@@ -44,6 +44,6 @@ export async function mailNewShop(shopId: string, code: string | undefined, now 
     ['Signed up', at(shop.createdAt)],
   ];
   const mail = newShopEmail({ shopName: shop.name, count, link: `${env.ADMIN_APP_URL}/shops/${shopId}`, rows });
-  for (const admin of admins) await queueMail({ kind: 'new_shop', to: admin.email, ...mail }, now);
+  for (const to of admins) await queueMail({ kind: 'new_shop', to, ...mail }, now);
   return admins.length;
 }

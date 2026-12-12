@@ -22,7 +22,7 @@ import { offFor, wants } from './notifications.service';
 import { digestEmail, monitorAlertEmail, summaryEmail } from '../../services/email-templates';
 import { translate } from '../../core/lang';
 import { ALERT_WINDOW_MIN, overLimit, signal } from '../../services/monitor';
-import { AdminUserModel } from '../admin/admin.model';
+import { adminEmails } from '../admin/admin-inbox';
 import { settleStuckReads } from '../ai/bill-ai';
 import { settleStuckQuestions } from '../ask/ask.service';
 import { briefEmail } from '../brief/brief.mail';
@@ -249,7 +249,7 @@ export async function tick(now = new Date()) {
     for (const c of low) if (await claim(`aicredit:${c.provider}:${day}`, now)) fresh.push(c);
     if (fresh.length) {
       const mail = aiCreditEmail(fresh);
-      for (const a of await AdminUserModel.find({ role: 'super', status: 'active' }).select('email').lean()) await queueMail({ kind: 'ai_credit', to: a.email, ...mail }, now);
+      for (const to of await adminEmails(['super'])) await queueMail({ kind: 'ai_credit', to, ...mail }, now);
       ran.push(`aicredit:${fresh.map((c) => c.provider).join(',')}`);
     }
     // An announced price rise for a model in use → the super admins, once, a week before.
@@ -262,7 +262,7 @@ export async function tick(now = new Date()) {
     for (const c of rises) if (await claim(`aiprice:${c.model}:${c.from.toISOString()}`, now)) told.push(c);
     if (told.length) {
       const mail = aiPriceEmail(told);
-      for (const a of await AdminUserModel.find({ role: 'super', status: 'active' }).select('email').lean()) await queueMail({ kind: 'ai_price', to: a.email, ...mail }, now);
+      for (const to of await adminEmails(['super'])) await queueMail({ kind: 'ai_price', to, ...mail }, now);
       ran.push(`aiprice:${told.map((c) => c.model).join(',')}`);
     }
   }
@@ -319,8 +319,7 @@ export async function checkAlerts(now = new Date()) {
   for (const o of await overLimit(now)) if (await claim(`alert:${o.kind}:${now.toISOString().slice(0, 13)}`, now)) fresh.push(o);
   if (!fresh.length) return [];
   const mail = monitorAlertEmail(fresh, ALERT_WINDOW_MIN);
-  const admins = await AdminUserModel.find({ role: 'super', status: 'active' }).select('email').lean();
-  for (const a of admins) await queueMail({ kind: 'monitor_alert', to: a.email, ...mail }, now);
+  for (const to of await adminEmails(['super'])) await queueMail({ kind: 'monitor_alert', to, ...mail }, now);
   return fresh.map((o) => o.kind);
 }
 

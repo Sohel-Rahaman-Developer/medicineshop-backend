@@ -8,7 +8,7 @@ import { queueMail } from '../../services/mail-queue';
 import { dayLabel, istClock } from '../../utils/date';
 import { log } from '../admin/admin.service';
 import type { AdminActor } from '../admin/admin-auth';
-import { AdminUserModel } from '../admin/admin.model';
+import { adminEmails } from '../admin/admin-inbox';
 import { LANGS, type Lang } from '../ask/lang';
 import { mobile } from '../shops/shops.validation';
 import type { Actor } from '../user/actor';
@@ -56,7 +56,7 @@ export async function ask(t: TenantContext, actor: Actor, input: AskInput, now =
 }
 
 async function mailAdmins(c: ReturnType<typeof view>, email: string, now: Date) {
-  const admins = await AdminUserModel.find({ role: { $in: ['super', 'support'] }, status: 'active' }).select('email').lean();
+  const to = await adminEmails(['super', 'support']);
   const [a, b] = c.slots.map((s) => slotLabel(s));
   const mail = callbackEmail({
     shopName: c.shopName,
@@ -65,7 +65,7 @@ async function mailAdmins(c: ReturnType<typeof view>, email: string, now: Date) 
     link: `${env.ADMIN_APP_URL}/callbacks`,
     rows: [['Shop', c.shopName], ['Asked by', `${c.userName} (${email})`], ['Call on', c.phone], ['Speak in', LANG_NAME[c.language]], ['First time', a ?? '—'], ['Or', b ?? '—'], ['About', c.note || '—'], ['Asked', `${dayLabel(now)}, ${istClock(now)} IST`]],
   });
-  for (const admin of admins) await queueMail({ kind: 'callback', to: admin.email, ...mail }, now);
+  for (const email of to) await queueMail({ kind: 'callback', to: email, ...mail }, now);
 }
 
 export async function cancel(t: TenantContext, id: string) {

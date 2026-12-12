@@ -76,6 +76,7 @@ const settingsSchema = z
         if (n && (n.length < 11 || n.length > 15)) ctx.addIssue({ code: 'custom', message: 'Use a WhatsApp number with its country code, like +91 98300 12345' });
         return n;
       }),
+    mailCopy: z.union([z.literal(''), z.email()]).default('').transform((v) => v.toLowerCase()),
     legalName: z.string().trim().max(120).default(''),
     address: z.string().trim().max(300).default(''),
     grievanceOfficer: z.string().trim().max(80).default(''),

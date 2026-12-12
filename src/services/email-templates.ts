@@ -364,8 +364,10 @@ ${wait}`,
 }
 
 /** A shop asked for a new product category: one tap opens the page to approve it for every shop. */
-export function categoryRequestEmail(r: { name: string; shopName: string; userName: string; link: string; days: number }) {
+export function categoryRequestEmail(r: { name: string; shopName: string; userName: string; link: string; days?: number }) {
   const t = THEMES.admin;
+  // No days: the copy for the Settings address, which opens the console instead of a one-time link.
+  const once = r.days === undefined ? null : String(r.days);
   return {
     subject: `${BRAND} — new category asked: ${r.name}`.slice(0, 160),
     html: shell({
@@ -374,7 +376,7 @@ export function categoryRequestEmail(r: { name: string; shopName: string; userNa
       eyebrow: 'Category request',
       title: 'A shop wants a new category',
       intro: 'It is not in the category list yet. Approve it once and every shop gets it; until then nobody can use it.',
-      body: `${rows([['Category', r.name], ['Shop', r.shopName], ['Asked by', r.userName]])}${button(r.link, 'Open to approve', t)}${note(`The button opens a page with Approve and Reject — nothing changes until you tap one. The link is yours alone, works once and for ${String(r.days)} days; after that use Category requests in the admin console.`)}`,
+      body: `${rows([['Category', r.name], ['Shop', r.shopName], ['Asked by', r.userName]])}${button(r.link, once ? 'Open to approve' : 'Open Category requests', t)}${note(once ? `The button opens a page with Approve and Reject — nothing changes until you tap one. The link is yours alone, works once and for ${once} days; after that use Category requests in the admin console.` : 'A copy of the mail to the platform team: approve or reject it in Category requests in the admin console.')}`,
     }),
     text: `${BRAND} — new category asked
 
@@ -382,7 +384,7 @@ Category: ${r.name}
 Shop: ${r.shopName}
 Asked by: ${r.userName}
 
-Open to approve or reject (works once, ${String(r.days)} days): ${r.link}`,
+${once ? `Open to approve or reject (works once, ${once} days)` : 'Approve or reject in Category requests'}: ${r.link}`,
   };
 }
 
