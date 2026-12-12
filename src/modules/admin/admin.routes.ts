@@ -1,5 +1,6 @@
 import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
+import { LANGS } from '../../core/lang';
 import { asyncHandler } from '../../core/async-handler';
 import { validate } from '../../core/middleware/validate';
 import { fetched, sent } from '../../core/response';
@@ -57,7 +58,7 @@ const packageSchema = z.object({ tier: z.enum(TIERS), name: z.string().trim().mi
 const planSchema = z.object({ code: z.string().regex(/^[a-z][a-z0-9-]{1,19}$/), name: z.string().trim().min(2).max(40), tier: z.enum(TIERS), basePrice: z.number().int().min(100).max(8_400_000).refine((n) => n % 100 === 0, 'Whole rupees before GST'), durationDays: z.number().int().min(1).max(1100), isActive: z.boolean() }).strict();
 const packagesBody = z.object({ packages: z.array(packageSchema).length(TIERS.length).refine((l) => new Set(l.map((p) => p.tier)).size === l.length, 'Basic and Pro once each'), plans: z.array(planSchema).min(1).max(8).refine((l) => new Set(l.map((p) => p.code)).size === l.length, 'Each plan code once'), reason }).strict();
 // v1.73.0: the admin's own thank-you, in the owner's language; plain text only.
-const thankBody = z.object({ lang: z.enum(['en', 'hi', 'bn']), subject: z.string().trim().min(3, 'Write a subject').max(120), message: z.string().trim().min(10, 'Write the message').max(2000) }).strict();
+const thankBody = z.object({ lang: z.enum(LANGS), subject: z.string().trim().min(3, 'Write a subject').max(120), message: z.string().trim().min(10, 'Write the message').max(2000) }).strict();
 const settingsSchema = z
   .object({
     trialDays: z.number().int().min(1).max(90),

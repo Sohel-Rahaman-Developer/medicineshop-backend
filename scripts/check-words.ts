@@ -1,4 +1,4 @@
-// Every message the API can show a person must have hi + bn words (src/content/words). Lint runs this; --missing lists the gaps.
+// Every message the API can show a person must have hi, bn, ta and te words (src/content/words). Lint runs this; --missing lists the gaps.
 /* eslint-disable security/detect-non-literal-fs-filename -- reads this repo's own src folder */
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
@@ -133,7 +133,7 @@ if (require.main === module) {
   const book = (l: string) => JSON.parse(readFileSync(join(ROOT, 'content', 'words', `${l}.json`), 'utf8')) as Record<string, string>;
   const holes = (word: string) => [...word.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort().join(',');
   let bad = 0;
-  for (const lang of ['hi', 'bn']) {
+  for (const lang of ['hi', 'bn', 'ta', 'te']) {
     const words = book(lang);
     const missing = [...all.keys()].filter((m) => !(m in words));
     const extra = Object.keys(words).filter((k) => !all.has(k));

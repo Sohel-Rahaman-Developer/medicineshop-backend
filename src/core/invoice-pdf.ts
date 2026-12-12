@@ -33,7 +33,7 @@ export interface InvoiceSpec {
 
 const noto = (pkg: string, file: string) => createRequire(__filename).resolve(`@expo-google-fonts/${pkg}/600SemiBold/${file}`);
 // DejaVu has no Indic letters; Noto's are shaped by pdfkit (fontkit), conjuncts and all.
-const SCRIPT: Record<DoseLang, string> = { en: 'b', hi: 'deva', bn: 'beng' };
+const SCRIPT: Record<DoseLang, string> = { en: 'b', hi: 'deva', bn: 'beng', ta: 'taml', te: 'telu' };
 
 const C = { ink: '#0f172a', muted: '#64748b', brand: '#0fb5a8', dark: '#0b3b43', soft: '#e8f7f5', line: '#dbe4e8', zebra: '#f6f9fa', danger: '#b42318', dangerSoft: '#fdecea', ok: '#067647', okSoft: '#e7f6ec' };
 
@@ -61,6 +61,8 @@ export async function invoicePdf(s: InvoiceSpec): Promise<Buffer> {
   doc.registerFont('b', BOLD);
   if (s.rows.some((r) => r.say?.lang === 'hi')) doc.registerFont('deva', noto('noto-sans-devanagari', 'NotoSansDevanagari_600SemiBold.ttf'));
   if (s.rows.some((r) => r.say?.lang === 'bn')) doc.registerFont('beng', noto('noto-sans-bengali', 'NotoSansBengali_600SemiBold.ttf'));
+  if (s.rows.some((r) => r.say?.lang === 'ta')) doc.registerFont('taml', noto('noto-sans-tamil', 'NotoSansTamil_600SemiBold.ttf'));
+  if (s.rows.some((r) => r.say?.lang === 'te')) doc.registerFont('telu', noto('noto-sans-telugu', 'NotoSansTelugu_600SemiBold.ttf'));
   const chunks: Buffer[] = [];
   doc.on('data', (c: Buffer) => chunks.push(c));
   const done = new Promise<Buffer>((resolve) => doc.on('end', () => { resolve(Buffer.concat(chunks)); }));

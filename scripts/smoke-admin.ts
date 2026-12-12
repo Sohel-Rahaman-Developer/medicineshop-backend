@@ -92,7 +92,7 @@ async function main() {
   const { EmailJobModel: jobs } = await import('../src/services/mail-queue.js');
   const { NotificationModel } = await import('../src/modules/notifications/notification.model.js');
   const thank = { lang: 'hi', subject: 'धन्यवाद — 30 दिन मुफ़्त', message: 'नमस्ते Rohit,\n\nलगातार 7 दिन बिल बनाने के लिए धन्यवाद। <b>तोहफ़ा</b>' };
-  check('a thank-you in a language MedBox24 has no words for → 422', (await root.post(`/admin/shops/${shopId}/extend`, { days: 30, reason: 'Billed 7 days in a row', thank: { ...thank, lang: 'ta' } })).status === 422);
+  check('a thank-you in a language MedBox24 has no words for → 422', (await root.post(`/admin/shops/${shopId}/extend`, { days: 30, reason: 'Billed 7 days in a row', thank: { ...thank, lang: 'fr' } })).status === 422);
   check('a thank-you with no message → 422 on that field', JSON.stringify((await root.post(`/admin/shops/${shopId}/extend`, { days: 30, reason: 'Billed 7 days in a row', thank: { ...thank, message: 'hi' } })).json.error?.details ?? '').includes('message'));
   const gift = await root.post(`/admin/shops/${shopId}/extend`, { days: 30, reason: 'Billed 7 days in a row', thank });
   const tj = await jobs.findOne({ kind: 'thank_you' }).lean();

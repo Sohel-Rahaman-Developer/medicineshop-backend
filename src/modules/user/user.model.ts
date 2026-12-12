@@ -1,5 +1,6 @@
 // User — one person's identity, global and not owned by any shop (PLAN §21.2).
 import { Schema, model, type InferSchemaType } from 'mongoose';
+import { LANGS } from '../../core/lang';
 
 const userSchema = new Schema(
   {
@@ -27,7 +28,7 @@ const userSchema = new Schema(
     lockMinutes: { type: Number, default: 30 },
     pinFails: { type: Number, default: 0 },
     /** The language chosen in the app (My account / Settings); emails follow it. Absent until chosen. */
-    lang: { type: String, enum: ['en', 'hi', 'bn'] },
+    lang: { type: String, enum: [...LANGS] },
   },
   { timestamps: true, versionKey: false },
 );

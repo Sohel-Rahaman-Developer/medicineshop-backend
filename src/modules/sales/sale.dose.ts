@@ -13,7 +13,7 @@ export const DOSE_PATTERN = /^(0|½|1|1½|2|3)-(0|½|1|1½|2|3)-(0|½|1|1½|2|3)
 /** "How to take: Twice a day · After food · for 5 days" in the bill's language; '' when nothing was chosen. */
 export function doseText(d: Dose, lang: DoseLang): string {
   const w = DOSE_WORDS[lang];
-  // The Hindi and Bengali fonts have no ½.
+  // The Indic fonts on the bill have no ½.
   const half = (v: string) => (lang === 'en' ? v : v.replace('½', ' 1/2').trim());
   const parts: string[] = [];
   if (d.freq) parts.push(w.freq[d.freq]);

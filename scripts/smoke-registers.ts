@@ -192,6 +192,13 @@ async function main() {
   const fonts = (pdf: Buffer) => [...new Set(pdf.toString('latin1').match(/NotoSans(Devanagari|Bengali)/g) ?? [])].join();
   check('Hindi bill embeds the Devanagari font only · Bengali bill the Bengali font only · English needs neither', fonts(hi.pdf) === 'NotoSansDevanagari' && fonts(bn.pdf) === 'NotoSansBengali' && fonts(en.pdf) === '', `${fonts(hi.pdf)} | ${fonts(bn.pdf)} | ${fonts(en.pdf)}`);
   check('the rest of the Hindi bill stays English (TAX INVOICE)', (await pdfWords(hi.pdf)).flat().some((w) => w.text.includes('TAX INVOICE')) && hi.sale.doseLang === 'hi', hi.sale.doseLang);
+  const ta = await dosed('ta');
+  const te = await dosed('te');
+  const script = (pdf: Buffer) => [...new Set(pdf.toString('latin1').match(/NotoSans(Tamil|Telugu|Devanagari|Bengali)/g) ?? [])].join();
+  check('v1.74: Tamil bill embeds the Tamil font only · Telugu bill the Telugu font only', script(ta.pdf) === 'NotoSansTamil' && script(te.pdf) === 'NotoSansTelugu' && ta.sale.doseLang === 'ta' && te.sale.doseLang === 'te', `${script(ta.pdf)} | ${script(te.pdf)}`);
+  const taText = (await pdfWords(ta.pdf)).flat().map((w) => w.text).join(' ');
+  const teText = (await pdfWords(te.pdf)).flat().map((w) => w.text).join(' ');
+  check('Tamil and Telugu words print in their own letters; TAX INVOICE stays English', /[஀-௿]/u.test(taText) && /[ఀ-౿]/u.test(teText) && taText.includes('TAX INVOICE') && teText.includes('TAX INVOICE'), `${taText.slice(0, 200)} | ${teText.slice(0, 200)}`);
   const plain = data<Dosed>(await owner.get(`/sales/${a.id}`));
   check('a bill with no dose: none stored, English by default', plain.doses.length === 0 && plain.doseLang === 'en', JSON.stringify(plain.doses));
   const bad = async (dose: Record<string, unknown>, over: Record<string, unknown> = {}) => (await owner.post('/sales', { clientRequestId: randomUUID(), items: [{ productId: dolo, quantity: 1, unit: 'STRIP', dose }], payments: [{ mode: 'CASH', amount: 3000 }], ...over })).status;

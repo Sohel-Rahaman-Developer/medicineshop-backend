@@ -1,12 +1,17 @@
 import type { Request } from 'express';
 import hi from '../content/words/hi.json';
 import bn from '../content/words/bn.json';
+import ta from '../content/words/ta.json';
+import te from '../content/words/te.json';
 import { logger } from '../config/logger';
 
 // The apps send the person's choice in X-Lang; every message the API shows is English in the code, words/<lang>.json holds the rest.
-export type Lang = 'en' | 'hi' | 'bn';
+export const LANGS = ['en', 'hi', 'bn', 'ta', 'te'] as const;
+export type Lang = (typeof LANGS)[number];
+type Book = Map<string, string>;
+const bookOf = (o: Record<string, string>): Book => new Map(Object.entries(o));
 // Maps, not objects: a message like "constructor" must never reach a prototype.
-const BOOKS = { hi: new Map<string, string>(Object.entries(hi)), bn: new Map<string, string>(Object.entries(bn)) };
+const BOOKS: Record<Exclude<Lang, 'en'>, Book> = { hi: bookOf(hi), bn: bookOf(bn), ta: bookOf(ta), te: bookOf(te) };
 
 interface Pattern { parts: string[]; names: string[]; to: string }
 
@@ -34,14 +39,14 @@ function fill(parts: string[], text: string): string[] | null {
   });
   return at < 0 ? null : vals;
 }
-const PATTERNS = { hi: compile(BOOKS.hi), bn: compile(BOOKS.bn) };
+const PATTERNS: Record<Exclude<Lang, 'en'>, Pattern[]> = { hi: compile(BOOKS.hi), bn: compile(BOOKS.bn), ta: compile(BOOKS.ta), te: compile(BOOKS.te) };
 
 /** Marks an English piece that goes inside a shown message, so check-words lists it; the message translates it in place. */
 export const part = (text: string) => text;
 
 export function langOf(req: Request | undefined): Lang {
   const v = req?.get('X-Lang');
-  return v === 'hi' || v === 'bn' ? v : 'en';
+  return LANGS.find((l) => l === v) ?? 'en';
 }
 
 // A filled-in value is translated only when it is a known piece (part()) or a long template, so a name like "Paid Ram" stays as typed.

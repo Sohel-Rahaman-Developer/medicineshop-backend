@@ -12,6 +12,20 @@ export interface ReleaseNote {
 
 export const CHANGELOG: ReleaseNote[] = [
   {
+    version: '1.74.0',
+    date: '2026-12-12',
+    title: 'Tamil and Telugu',
+    shopTitle: 'MedBox24 in Tamil and Telugu',
+    shop: [
+      'My account → Language now has தமிழ் (Tamil) and తెలుగు (Telugu). Every explanation, message, the Shop guide and the tips follow it; menu, button and screen names stay in English.',
+      '“How to take” on a bill line can be printed in Tamil or Telugu, with the right letters on the bill PDF.',
+      'Voice input hears Tamil and Telugu.',
+      'Still in English for Tamil and Telugu for now: the long Help pages, free answers in Ask, and the Help line call (English, Hindi or Bengali).',
+    ],
+    admin: ['Add days → thank-you email: Tamil and Telugu drafts too.'],
+    api: ['lang accepts ta and te in PUT /auth/lang, doseLang on a sale line, POST /ai/listen and the extend thank { lang }. A wrong bill language now says “Choose the bill language”.'],
+  },
+  {
     version: '1.73.0',
     date: '2026-12-12',
     title: 'Billing days per shop, and a thank-you email with extra days',

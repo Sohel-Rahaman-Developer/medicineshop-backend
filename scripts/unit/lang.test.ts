@@ -4,6 +4,8 @@ import { Types } from 'mongoose';
 import { sayNotes, translate } from '../../src/core/lang';
 import { inviteEmail, otpEmail } from '../../src/services/email-templates';
 import hi from '../../src/content/words/hi.json';
+import ta from '../../src/content/words/ta.json';
+import te from '../../src/content/words/te.json';
 
 void test('API messages: exact, filled-in, nested pieces; English and unknown text pass through', () => {
   assert.equal(translate('hi', 'Product not found'), 'Product नहीं मिला');
@@ -47,4 +49,16 @@ void test('emails: the sign-in code and the invitation read in the chosen langua
   assert.match(otpEmail('482913', 10).subject, /^482913 is your .+ sign-in code$/);
   const bnInvite = inviteEmail({ shopName: 'Shri Ram Medical', roleName: 'Cashier', inviterName: 'Rohit Das', appUrl: 'https://x.test' }, 'bn');
   assert.match(bnInvite.subject, /^Rohit Das আপনাকে .+-এ Shri Ram Medical-এ আমন্ত্রণ জানিয়েছেন$/);
+});
+
+void test('v1.74: Tamil and Telugu — messages, filled-in pieces, every placeholder kept, and the sign-in email', () => {
+  assert.equal(translate('ta', 'Product not found'), 'Product கிடைக்கவில்லை');
+  assert.equal(translate('te', 'Rack A-2-1 added'), 'Rack A-2-1 జోడించబడింది');
+  const holes = (s: string) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort().join(',');
+  for (const book of [ta, te]) for (const [k, v] of Object.entries(book)) assert.equal(holes(v), holes(k), k);
+  assert.deepEqual(Object.keys(ta), Object.keys(hi));
+  assert.deepEqual(Object.keys(te), Object.keys(hi));
+  const taOtp = otpEmail('482913', 10, 'ta');
+  assert.match(taOtp.html, /<html lang="ta">/);
+  assert.match(taOtp.text, /இது 10 நிமிடங்கள் வேலை செய்யும்\./);
 });

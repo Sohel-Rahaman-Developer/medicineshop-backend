@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { LANGS } from '../../core/lang';
 import { mobile } from '../shops/shops.validation';
 
 // Every body schema is .strict(): unknown keys are rejected, never silently stored.
@@ -45,7 +46,7 @@ export const updateMeSchema = z
   })
   .strict();
 
-export const langSchema = z.object({ lang: z.enum(['en', 'hi', 'bn']) }).strict();
+export const langSchema = z.object({ lang: z.enum(LANGS) }).strict();
 
 export type UpdateMeInput = z.infer<typeof updateMeSchema>;
 export type RequestOtpInput = z.infer<typeof requestOtpSchema>;

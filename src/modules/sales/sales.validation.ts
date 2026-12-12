@@ -22,7 +22,7 @@ const dose = z
   })
   .strict()
   .refine((d) => !(d.freq && d.pattern), { message: 'Choose how often or a 1-0-1 pattern, not both', path: ['pattern'] });
-const doseLang = z.enum(DOSE_LANGS, 'Choose English, Hindi or Bengali');
+const doseLang = z.enum(DOSE_LANGS, 'Choose the bill language');
 
 const itemFields = z
   .object({
