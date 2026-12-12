@@ -12,6 +12,14 @@ export interface ReleaseNote {
 
 export const CHANGELOG: ReleaseNote[] = [
   {
+    version: '1.71.1',
+    date: '2026-12-12',
+    title: 'Updates say sorry',
+    shop: ['If MedBox24 updates while you are working, the reload line now says sorry for the interruption. Your saved work stays.'],
+    admin: [],
+    api: [],
+  },
+  {
     version: '1.71.0',
     date: '2026-12-12',
     title: 'WhatsApp for complaints — and 2 months free for a good report',
