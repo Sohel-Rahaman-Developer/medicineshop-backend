@@ -88,6 +88,19 @@ async function main() {
   const rw = await root.post(`/admin/shops/${shopId}/reward`, { reason: 'Bill total wrong when a strip is split' });
   const endRw = (await SubscriptionModel.findOne({ shopId }).lean())?.endDate;
   check('report reward: 2 calendar months on from the trial’s end', rw.status === 200 && endRw?.getTime() === addMonths(endNow, 2).getTime(), `${code(rw)} ${endNow.toISOString()} → ${endRw?.toISOString() ?? "none"}`);
+  // v1.73.0: days added with the admin's own thank-you, in the owner's language.
+  const { EmailJobModel: jobs } = await import('../src/services/mail-queue.js');
+  const { NotificationModel } = await import('../src/modules/notifications/notification.model.js');
+  const thank = { lang: 'hi', subject: 'धन्यवाद — 30 दिन मुफ़्त', message: 'नमस्ते Rohit,\n\nलगातार 7 दिन बिल बनाने के लिए धन्यवाद। <b>तोहफ़ा</b>' };
+  check('a thank-you in a language MedBox24 has no words for → 422', (await root.post(`/admin/shops/${shopId}/extend`, { days: 30, reason: 'Billed 7 days in a row', thank: { ...thank, lang: 'ta' } })).status === 422);
+  check('a thank-you with no message → 422 on that field', JSON.stringify((await root.post(`/admin/shops/${shopId}/extend`, { days: 30, reason: 'Billed 7 days in a row', thank: { ...thank, message: 'hi' } })).json.error?.details ?? '').includes('message'));
+  const gift = await root.post(`/admin/shops/${shopId}/extend`, { days: 30, reason: 'Billed 7 days in a row', thank });
+  const tj = await jobs.findOne({ kind: 'thank_you' }).lean();
+  check('30 days added and the owner gets the email as written', gift.status === 200 && tj?.to === 'rohit@adm1.test' && tj.subject === thank.subject && tj.text.includes('लगातार 7 दिन'), code(gift));
+  check('…the date line in Hindi, the admin’s HTML shown as text, never run', Boolean(tj?.text.includes('आपका प्लान अब')) && Boolean(tj?.html.includes('&#60;b&#62;')) && !tj?.html.includes('<b>तोहफ़ा'), tj?.text);
+  check('…and in the shop’s bell, for the owner', Boolean(await NotificationModel.exists({ shopId: new Types.ObjectId(shopId), type: 'TRIAL_GIFT', title: thank.subject, roles: 'owner' })));
+  check('the admin log says the email went', Boolean(await AdminAuditModel.exists({ action: 'plan_extend', reason: 'Billed 7 days in a row', text: { $regex: 'sent a thank-you email' } })));
+  check('no thank-you asked → no email', (await jobs.countDocuments({ kind: 'thank_you' })) === 1);
   const thanks = data<{ items: { type: string; title: string; body: string }[] }>(await owner.get('/notifications')).items.find((i) => i.type === 'REPORT_REWARD');
   check('the owner is thanked on the bell with what they sent and the new end', thanks?.title === 'Thank you! 2 more months free' && thanks.body.startsWith('For what you sent us: Bill total wrong when a strip is split. Your plan now runs till '), JSON.stringify(thanks));
   check('…and it is in the admin audit and the shop’s audit log', Boolean(await AdminAuditModel.exists({ action: 'report_reward', shopId })) && Boolean(await AuditLogModel.exists({ shopId, text: { $regex: '^MedBox24 \\(Root\\) gave 2 months free for a report' } })));
@@ -189,6 +202,13 @@ async function main() {
   await refreshUsage();
   const row = await use('billing');
   check('list row: "billing", 3 products, 3 bills in 7 days; gone from "setting up"', row?.use.stage === 'billing' && row.use.products === 3 && row.use.bills7 === 3 && !(await use('setting_up')), JSON.stringify(row));
+  const more = (await SaleModel.collection.insertMany([bill(6, new Date(Date.now() - DAY)), bill(7, new Date(Date.now() - 2 * DAY))])).insertedIds;
+  type Run = { days30: number; best30: { day: string; n: number } | null; streak: { now: number; longest: number; longestEnd: string | null } };
+  const w3 = (await work()).bills as unknown as Run;
+  check('billing today and the 3 days before → 4 days in a row, longest 4; 5 billing days, best day 2 bills', w3.streak.now === 4 && w3.streak.longest === 4 && w3.days30 === 5 && w3.best30?.n === 2, JSON.stringify(w3));
+  const inRow = data<{ id: string; use: { inRow: number } }[]>(await root.get('/admin/shops?use=billing')).find((x) => x.id === shopId)?.use.inRow;
+  check('the shops list shows 4 days in a row', inRow === 4, String(inRow));
+  await SaleModel.collection.deleteMany({ _id: { $in: Object.values(more) } });
   const at = (days: number) => new Date(Date.now() - days * DAY);
   check('stages: bill 8 days ago → slowed; 31 days + product 5 days → setting up; both old → not using', stageOf(at(8), null) === 'slowed' && stageOf(at(31), at(5)) === 'setting_up' && stageOf(at(31), at(31)) === 'not_using' && stageOf(null, null) === 'not_using');
   // Later sections read the sales register: these bare rows are only for counting.

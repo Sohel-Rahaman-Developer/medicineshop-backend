@@ -363,6 +363,32 @@ ${wait}`,
   };
 }
 
+/** v1.73.0: days added with the admin's own thank-you — their words as written, the plan date in the owner's language. */
+export function thankYouEmail(r: { shopName: string; subject: string; message: string; endDate: Date; link: string; lang: Lang }) {
+  const t = THEMES.shop;
+  const tr = words(r.lang);
+  const till = r.endDate.toLocaleDateString(locale(r.lang), { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Kolkata' });
+  const runs = tr(`Your plan now runs till ${till}.`);
+  const paras = r.message.split(/\n\s*\n/).map((p) => `<p style="margin:0 0 12px;font:400 15px/1.6 ${FONT};color:${C.body}">${esc(p.trim()).replace(/\n/g, '<br>')}</p>`).join('');
+  return {
+    subject: r.subject.slice(0, 160),
+    html: shell({
+      theme: t,
+      lang: r.lang,
+      preheader: r.message.slice(0, 140),
+      eyebrow: r.shopName,
+      title: r.subject,
+      body: `${paras}${note(esc(runs))}${button(r.link, tr('Open MedBox24'), t)}`,
+    }),
+    text: `${r.subject}
+
+${r.message}
+
+${runs}
+${r.link}`,
+  };
+}
+
 /** A shop asked for a new product category: one tap opens the page to approve it for every shop. */
 export function categoryRequestEmail(r: { name: string; shopName: string; userName: string; link: string; days?: number }) {
   const t = THEMES.admin;

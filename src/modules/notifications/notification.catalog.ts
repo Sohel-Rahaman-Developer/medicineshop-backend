@@ -42,6 +42,8 @@ export const TYPES = {
   SUPPORT_ACCESS: { label: 'MedBox24 support access', group: 'system', channels: ['inapp'], locked: true },
   // A report on WhatsApp that MedBox24 accepted: the thank-you can't be missed.
   REPORT_REWARD: { label: 'Thank you from MedBox24', group: 'system', channels: ['inapp'], locked: true },
+  // Days added with a thank-you from the team (v1.73.0); the email goes with it.
+  TRIAL_GIFT: { label: 'A gift from MedBox24', group: 'system', channels: ['inapp'], locked: true },
 } as const satisfies Record<string, TypeInfo>;
 
 export type NotificationType = keyof typeof TYPES;

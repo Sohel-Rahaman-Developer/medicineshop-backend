@@ -1147,5 +1147,18 @@
   "Not a recording": "यह रिकॉर्डिंग नहीं है",
   "The AI could not use this recording": "AI इस रिकॉर्डिंग को इस्तेमाल नहीं कर पाया",
   "Nothing could be heard — speak a little closer, or type": "कुछ सुनाई नहीं दिया — थोड़ा पास से बोलिए, या लिखिए",
-  "Could not hear that: {why}": "सुन नहीं पाए: {why}"
+  "Could not hear that: {why}": "सुन नहीं पाए: {why}",
+  "Asked — MedBox24 will call you at one of the two times": "अनुरोध भेज दिया — MedBox24 आपको दोनों में से किसी एक समय पर कॉल करेगा",
+  "Call request cancelled": "कॉल का अनुरोध रद्द किया गया",
+  "Phone is required": "फ़ोन नंबर ज़रूरी है",
+  "Pick a language for the call": "कॉल के लिए भाषा चुनें",
+  "Pick two times": "दो समय चुनें",
+  "Pick a time": "एक समय चुनें",
+  "This is the MedBox24 demo shop — sign up for your own shop to ask for a call.": "यह MedBox24 की डेमो दुकान है — कॉल माँगने के लिए अपनी दुकान से साइन अप करें।",
+  "Pick two different times": "दो अलग-अलग समय चुनें",
+  "One of the times can no longer be picked — choose again": "इनमें से एक समय अब नहीं चुना जा सकता — फिर से चुनें",
+  "You already asked for a call. Cancel it to pick other times.": "आप पहले ही कॉल माँग चुके हैं। दूसरा समय चुनने के लिए उसे रद्द करें।",
+  "No open call request": "कोई खुला कॉल अनुरोध नहीं है",
+  "Your plan now runs till {till}.": "आपका प्लान अब {till} तक चलेगा।",
+  "Open MedBox24": "MedBox24 खोलें"
 }

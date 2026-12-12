@@ -12,6 +12,18 @@ export interface ReleaseNote {
 
 export const CHANGELOG: ReleaseNote[] = [
   {
+    version: '1.73.0',
+    date: '2026-12-12',
+    title: 'Billing days per shop, and a thank-you email with extra days',
+    shop: [],
+    admin: [
+      'Shop page → Use: “Billing days” — days in a row with a bill (up to today, or up to yesterday when today has none yet), the longest run in the last 120 days, billing days out of the last 30, and bills on an average billing day with the working (bills ÷ days) and the best day.',
+      'Shops list: a shop billing 2 or more days in a row shows “N days in a row”.',
+      'Add days: tick “Send a thank-you email to the owner”. The email is drafted from the shop’s own numbers in the owner’s language (English, Hindi or Bengali — you can switch); every word can be changed before sending. It also lands in the owner’s bell.',
+    ],
+    api: ['POST /admin/shops/:id/extend takes optional thank { lang (en | hi | bn), subject, message } — the message goes as plain text. GET /admin/shops/:id/activity bills gain days30, best30 and streak { now, longest, longestEnd, over }. GET /admin/shops rows: use.inRow. New notification type TRIAL_GIFT (always on).'],
+  },
+  {
     version: '1.72.0',
     date: '2026-12-12',
     title: 'Shop guide — what to do in the shop, step by step',

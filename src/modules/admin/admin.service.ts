@@ -16,7 +16,9 @@ import { FEATURES, type Feature, type Tier } from '../subscription/features';
 import { forgetPlanFeatures } from '../subscription/plan-access';
 import { ShopTermsModel, setPrices } from '../subscription/terms';
 import * as retention from '../retention/retention';
-import { EmailJobModel } from '../../services/mail-queue';
+import { EmailJobModel, queueMail } from '../../services/mail-queue';
+import { thankYouEmail } from '../../services/email-templates';
+import type { Lang } from '../../core/lang';
 import { mailState } from '../../services/mail-health';
 import { JobRunModel } from '../notifications/jobs';
 import { signalSummary } from '../../services/monitor';
@@ -107,7 +109,7 @@ export async function shops(q: { q?: string; status?: string; sort?: 'new' | 'ac
       drugLicense: { number: s.drugLicenseNumber, expiry: s.drugLicenseExpiry, expired: ((s.drugLicenseExpiry as Date | null | undefined)?.getTime() ?? Infinity) < now.getTime() },
       plan: sub ? { status: statusAt(sub, now), planCode: sub.planCode, endDate: sub.endDate, maxUsers: sub.maxUsers } : null,
       users: u?.n ?? 0, lastActiveAt: s.lastActiveAt ?? u?.last ?? null,
-      use: { stage: stageOf(s.lastBillAt, s.lastProductAt, now), lastBillAt: s.lastBillAt ?? null, ...(work.get(String(s._id)) ?? { products: 0, bills7: 0 }) },
+      use: { stage: stageOf(s.lastBillAt, s.lastProductAt, now), lastBillAt: s.lastBillAt ?? null, ...(work.get(String(s._id)) ?? { products: 0, bills7: 0, inRow: 0 }) },
       branchOf: s.mainShopId ? { id: String(s.mainShopId), name: main?.name ?? '' } : null,
     };
   });
@@ -121,7 +123,7 @@ export async function shop(id: string, now = new Date()) {
   if (!doc) throw AppError.notFound('Shop not found');
   const [sub, owner, members, pays, log, prices, autopay, referral, code, main, branches] = await Promise.all([
     SubscriptionModel.findOne({ shopId }).lean(),
-    UserModel.findById(doc.ownerUserId).select('name email phone').lean(),
+    UserModel.findById(doc.ownerUserId).select('name email phone lang').lean(),
     MembershipModel.find({ shopId }).select('designation status lastActiveAt').lean(),
     SubscriptionPaymentModel.find({ shopId, status: { $in: ['paid', 'failed'] } }).sort({ createdAt: -1 }).limit(20).lean(),
     AdminAuditModel.find({ shopId }).sort({ createdAt: -1 }).limit(20).lean(),
@@ -135,7 +137,7 @@ export async function shop(id: string, now = new Date()) {
   return {
     id, name: doc.name, status: doc.status, createdAt: (doc as { createdAt?: Date }).createdAt ?? null, demo: doc.demo === true,
     address: doc.address, phone: doc.phone, gstin: doc.gstin ?? '', drugLicense: { number: doc.drugLicenseNumber, expiry: doc.drugLicenseExpiry ?? null },
-    owner: { name: owner?.name ?? '', email: owner?.email ?? '' },
+    owner: { name: owner?.name ?? '', email: owner?.email ?? '', lang: owner?.lang ?? null },
     branchOf: doc.mainShopId ? { id: String(doc.mainShopId), name: main?.name ?? '' } : null,
     branches: branches.map((b) => ({ id: String(b._id), name: b.name, city: b.address?.city ?? '' })),
     plan: sub ? { status: statusAt(sub, now), planCode: sub.planCode, startDate: sub.startDate, endDate: sub.endDate, maxUsers: sub.maxUsers, trialExtensions: sub.trialExtensions, cancelReason: sub.cancelReason ?? null } : null,
@@ -173,9 +175,18 @@ async function addTime(a: AdminActor, id: string, later: (from: Date) => Date, a
   return { endDate: end, shopId };
 }
 
-/** Extra days on the current plan (a trial goodwill, a support fix). */
-export async function extend(a: AdminActor, id: string, days: number, reason: string, ip?: string, now = new Date()) {
-  return addTime(a, id, (from) => new Date(from.getTime() + days * DAY), 'plan_extend', reason, (end) => `added ${String(days)} days — now valid till ${end.toISOString().slice(0, 10)}`, ip, now);
+export interface ThankYou { lang: Lang; subject: string; message: string }
+
+/** Extra days on the current plan (a trial goodwill, a support fix); with thank, the owner gets the admin's own words by email and in the app. */
+export async function extend(a: AdminActor, id: string, days: number, reason: string, ip?: string, now = new Date(), thank?: ThankYou) {
+  const r = await addTime(a, id, (from) => new Date(from.getTime() + days * DAY), 'plan_extend', reason, (end) => `added ${String(days)} days — now valid till ${end.toISOString().slice(0, 10)}${thank ? ' and sent a thank-you email' : ''}`, ip, now);
+  if (!thank) return r;
+  const doc = await ShopModel.findById(r.shopId).select('name ownerUserId').lean();
+  const owner = doc ? await UserModel.findById(doc.ownerUserId).select('name email').lean() : null;
+  if (!doc || !owner) return r;
+  await queueMail({ kind: 'thank_you', shopId: doc._id, to: owner.email, ...thankYouEmail({ shopName: doc.name, subject: thank.subject, message: thank.message, endDate: r.endDate, link: `${env.SHOP_APP_URL}/settings/plan`, lang: thank.lang }) }, now);
+  await emit(doc._id, { key: `TRIAL_GIFT:${String(now.getTime())}`, type: 'TRIAL_GIFT', priority: 'medium', title: thank.subject, body: thank.message.length > 280 ? `${thank.message.slice(0, 277)}…` : thank.message, route: '/settings/plan', roles: ['owner'] });
+  return r;
 }
 
 export const REWARD_MONTHS = 2;
