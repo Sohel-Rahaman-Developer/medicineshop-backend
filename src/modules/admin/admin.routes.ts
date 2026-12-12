@@ -64,6 +64,18 @@ const settingsSchema = z
     graceDays: z.number().int().min(0).max(30),
     supportEmail: z.union([z.literal(''), z.email()]),
     supportPhone: z.string().trim().max(20),
+    // 10 digits are an Indian number; otherwise the country code comes first. Stored as digits for wa.me.
+    whatsapp: z
+      .string()
+      .trim()
+      .max(24)
+      .default('')
+      .transform((v, ctx) => {
+        const d = v.replace(/\D/g, '');
+        const n = d.length === 10 ? `91${d}` : d;
+        if (n && (n.length < 11 || n.length > 15)) ctx.addIssue({ code: 'custom', message: 'Use a WhatsApp number with its country code, like +91 98300 12345' });
+        return n;
+      }),
     legalName: z.string().trim().max(120).default(''),
     address: z.string().trim().max(300).default(''),
     grievanceOfficer: z.string().trim().max(80).default(''),
@@ -108,6 +120,7 @@ adminRouter.get('/shops/:id', validate({ params: idParams }), asyncHandler(async
 // IP only for the roles that act on shops; everyone else sees times, devices and areas.
 adminRouter.get('/shops/:id/activity', validate({ params: idParams }), asyncHandler(async (req: Request, res: Response) => { const role = adminOf(req).role; fetched(res, await shopActivity((req.params as { id: string }).id, role === 'super' || role === 'support')); }));
 adminRouter.post('/shops/:id/status', shopsRole, validate({ params: idParams, body: z.object({ status: z.enum(['active', 'suspended']), reason }).strict() }), asyncHandler(async (req: Request, res: Response) => { const b = req.body as { status: 'active' | 'suspended'; reason: string }; await svc.setStatus(adminOf(req), (req.params as { id: string }).id, b.status, b.reason, req.ip); sent(res, await svc.shop((req.params as { id: string }).id), b.status === 'suspended' ? 'Shop suspended' : 'Shop turned back on'); }));
+adminRouter.post('/shops/:id/reward', shopsRole, validate({ params: idParams, body: z.object({ reason }).strict() }), asyncHandler(async (req: Request, res: Response) => { await svc.reward(adminOf(req), (req.params as { id: string }).id, (req.body as { reason: string }).reason, req.ip); sent(res, await svc.shop((req.params as { id: string }).id), `${String(svc.REWARD_MONTHS)} months added — the owner is thanked in the app`); }));
 adminRouter.post('/shops/:id/extend', shopsRole, validate({ params: idParams, body: z.object({ days: z.number().int().min(1).max(60), reason }).strict() }), asyncHandler(async (req: Request, res: Response) => { const b = req.body as { days: number; reason: string }; await svc.extend(adminOf(req), (req.params as { id: string }).id, b.days, b.reason, req.ip); sent(res, await svc.shop((req.params as { id: string }).id), `${String(b.days)} days added`); }));
 
 adminRouter.get('/payments', moneyRole, validate({ query: payQuery }), asyncHandler(async (req: Request, res: Response) => { const r = await svc.payments(req.query as unknown as { status?: string; cursor?: string; limit: number }); fetched(res, r.items, r.meta); }));
@@ -293,7 +306,7 @@ adminRouter.get('/audit', validate({ query: z.object({ cursor: z.string().max(40
 
 /** Public: the maintenance banner, support contacts and the trial, for the shop app and the public site. */
 export const platformRouter = Router();
-platformRouter.get('/', asyncHandler(async (_req: Request, res: Response) => { const [p, web, left, g] = await Promise.all([platform(), webPrices(), freeForLifeLeft(), gateway()]); fetched(res, { maintenance: p.maintenance, supportEmail: p.supportEmail, supportPhone: p.supportPhone, trialDays: p.trialDays, trialMaxUsers: p.trialMaxUsers, graceDays: p.graceDays, legalName: p.legalName, address: p.address, grievanceOfficer: p.grievanceOfficer, webAddress: { price: web.month, freeForLife: FREE_FOR_LIFE, freeLeft: left }, onlineChargePct: g.chargeBps / 100 }); }));
+platformRouter.get('/', asyncHandler(async (_req: Request, res: Response) => { const [p, web, left, g] = await Promise.all([platform(), webPrices(), freeForLifeLeft(), gateway()]); fetched(res, { maintenance: p.maintenance, supportEmail: p.supportEmail, supportPhone: p.supportPhone, whatsapp: p.whatsapp, trialDays: p.trialDays, trialMaxUsers: p.trialMaxUsers, graceDays: p.graceDays, legalName: p.legalName, address: p.address, grievanceOfficer: p.grievanceOfficer, webAddress: { price: web.month, freeForLife: FREE_FOR_LIFE, freeLeft: left }, onlineChargePct: g.chargeBps / 100 }); }));
 
 /** Shop side (owner): see MedBox24's requests, approve / deny / stop. */
 export const supportAccessRouter = Router();

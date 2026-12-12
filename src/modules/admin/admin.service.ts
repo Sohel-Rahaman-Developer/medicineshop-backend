@@ -2,7 +2,8 @@ import { Types } from 'mongoose';
 import { afterCursor, page, sortOf } from '../../core/cursor';
 import { AppError } from '../../core/errors';
 import { inr } from '../../utils/money';
-import { istDayStart } from '../../utils/date';
+import { dayLabel, istDayStart } from '../../utils/date';
+import { emit } from '../notifications/notifications.service';
 import { listCounts, stageFilter, stageOf, type Stage } from '../activity/work.service';
 import { env } from '../../config/env';
 import { audit } from '../audit/audit.model';
@@ -157,19 +158,42 @@ export async function setStatus(a: AdminActor, id: string, status: 'active' | 's
   await log(a, status === 'suspended' ? 'shop_suspend' : 'shop_activate', reason, status === 'suspended' ? 'suspended the shop' : 'turned the shop back on', { id: doc._id, name: doc.name }, { before, after: status }, ip);
 }
 
-/** Extra days on the current plan (a trial goodwill, a support fix). An ended plan restarts from today. */
-export async function extend(a: AdminActor, id: string, days: number, reason: string, ip?: string, now = new Date()) {
+/** More time on the current plan; a running one grows from its end, an ended one restarts from today. */
+async function addTime(a: AdminActor, id: string, later: (from: Date) => Date, action: string, reason: string, what: (end: Date) => string, ip: string | undefined, now: Date) {
   const shopId = new Types.ObjectId(id);
   const doc = await ShopModel.findById(shopId).select('name').lean();
   const sub = await SubscriptionModel.findOne({ shopId });
   if (!doc || !sub) throw AppError.notFound('Shop not found');
   const from = statusAt(sub, now) === 'trial' || statusAt(sub, now) === 'active' ? sub.endDate : now;
-  const end = new Date(from.getTime() + days * DAY);
+  const end = later(from);
   const before = sub.endDate;
   sub.set({ endDate: end, status: statusAt({ status: sub.status === 'cancelled' ? 'active' : sub.status, planCode: sub.planCode, endDate: end }, now), ...(sub.planCode === 'trial' ? { trialExtensions: sub.trialExtensions + 1 } : {}), cancelledAt: undefined, cancelReason: undefined });
   await sub.save();
-  await log(a, 'plan_extend', reason, `added ${String(days)} days — now valid till ${end.toISOString().slice(0, 10)}`, { id: shopId, name: doc.name }, { before, after: end }, ip);
-  return { endDate: end };
+  await log(a, action, reason, what(end), { id: shopId, name: doc.name }, { before, after: end }, ip);
+  return { endDate: end, shopId };
+}
+
+/** Extra days on the current plan (a trial goodwill, a support fix). */
+export async function extend(a: AdminActor, id: string, days: number, reason: string, ip?: string, now = new Date()) {
+  return addTime(a, id, (from) => new Date(from.getTime() + days * DAY), 'plan_extend', reason, (end) => `added ${String(days)} days — now valid till ${end.toISOString().slice(0, 10)}`, ip, now);
+}
+
+export const REWARD_MONTHS = 2;
+/** Same day n months on; the 31st becomes the month's last day. */
+export function addMonths(at: Date, n: number) {
+  const x = new Date(at);
+  const day = x.getUTCDate();
+  x.setUTCDate(1);
+  x.setUTCMonth(x.getUTCMonth() + n);
+  x.setUTCDate(Math.min(day, new Date(Date.UTC(x.getUTCFullYear(), x.getUTCMonth() + 1, 0)).getUTCDate()));
+  return x;
+}
+
+/** A serious problem or a useful idea sent on WhatsApp and accepted: 2 months free, and the owner is thanked in the app. */
+export async function reward(a: AdminActor, id: string, reason: string, ip?: string, now = new Date()) {
+  const r = await addTime(a, id, (from) => addMonths(from, REWARD_MONTHS), 'report_reward', reason, (end) => `gave ${String(REWARD_MONTHS)} months free for a report — now valid till ${end.toISOString().slice(0, 10)}`, ip, now);
+  await emit(r.shopId, { key: `REPORT_REWARD:${String(now.getTime())}`, type: 'REPORT_REWARD', priority: 'medium', title: `Thank you! ${String(REWARD_MONTHS)} more months free`, body: `For what you sent us: ${reason}. Your plan now runs till ${dayLabel(r.endDate)}.`, route: '/settings/plan', roles: ['owner'] });
+  return r;
 }
 
 /** PLAN §36.1 Price & data: a shop's own price; cheaper now, dearer after 30 days. */
@@ -277,7 +301,7 @@ export async function setPackages(a: AdminActor, packs: { tier: Tier; name: stri
 
 export async function settings() {
   const s = await PlatformSettingsModel.findById('platform').lean();
-  return { trialDays: s?.trialDays ?? env.TRIAL_DAYS, trialMaxUsers: s?.trialMaxUsers ?? env.TRIAL_MAX_USERS, staffTrialDays: s?.staffTrialDays ?? 90, graceDays: s?.graceDays ?? 7, supportEmail: s?.supportEmail ?? '', supportPhone: s?.supportPhone ?? '', legalName: s?.legalName ?? '', address: s?.address ?? '', grievanceOfficer: s?.grievanceOfficer ?? '', maintenance: { on: s?.maintenance?.on ?? false, message: s?.maintenance?.message ?? '' } };
+  return { trialDays: s?.trialDays ?? env.TRIAL_DAYS, trialMaxUsers: s?.trialMaxUsers ?? env.TRIAL_MAX_USERS, staffTrialDays: s?.staffTrialDays ?? 90, graceDays: s?.graceDays ?? 7, supportEmail: s?.supportEmail ?? '', supportPhone: s?.supportPhone ?? '', whatsapp: s?.whatsapp ?? '', legalName: s?.legalName ?? '', address: s?.address ?? '', grievanceOfficer: s?.grievanceOfficer ?? '', maintenance: { on: s?.maintenance?.on ?? false, message: s?.maintenance?.message ?? '' } };
 }
 
 export async function saveSettings(a: AdminActor, input: Awaited<ReturnType<typeof settings>>, reason: string, ip?: string) {

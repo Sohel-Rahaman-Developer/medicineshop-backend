@@ -23,6 +23,7 @@ async function main() {
   const { SubscriptionModel } = await import('../src/modules/subscription/subscription.model.js');
   const { SubscriptionPaymentModel } = await import('../src/modules/subscription/billing.model.js');
   const { totpAt } = await import('../src/utils/totp.js');
+  const { addMonths } = await import('../src/modules/admin/admin.service.js');
   const step = () => Math.floor(Date.now() / 30_000);
 
   // One shop to look after.
@@ -82,6 +83,15 @@ async function main() {
   check('10 days added to the trial', ext.status === 200 && after - before === 10 * DAY, code(ext));
   check('admin audit has who, what, why', Boolean(await AdminAuditModel.exists({ action: 'plan_extend', reason: 'Goodwill after a support call', adminName: 'Root', shopId })));
   check('the shop’s own audit log shows MedBox24 did it (D15)', Boolean(await AuditLogModel.exists({ shopId, text: { $regex: '^MedBox24 \\(Root\\) added 10 days' } })));
+  const endNow = (await SubscriptionModel.findOne({ shopId }).lean())?.endDate ?? new Date(0);
+  check('report reward with no reason → 422', (await root.post(`/admin/shops/${shopId}/reward`, {})).status === 422);
+  const rw = await root.post(`/admin/shops/${shopId}/reward`, { reason: 'Bill total wrong when a strip is split' });
+  const endRw = (await SubscriptionModel.findOne({ shopId }).lean())?.endDate;
+  check('report reward: 2 calendar months on from the trial’s end', rw.status === 200 && endRw?.getTime() === addMonths(endNow, 2).getTime(), `${code(rw)} ${endNow.toISOString()} → ${endRw?.toISOString() ?? "none"}`);
+  const thanks = data<{ items: { type: string; title: string; body: string }[] }>(await owner.get('/notifications')).items.find((i) => i.type === 'REPORT_REWARD');
+  check('the owner is thanked on the bell with what they sent and the new end', thanks?.title === 'Thank you! 2 more months free' && thanks.body.startsWith('For what you sent us: Bill total wrong when a strip is split. Your plan now runs till '), JSON.stringify(thanks));
+  check('…and it is in the admin audit and the shop’s audit log', Boolean(await AdminAuditModel.exists({ action: 'report_reward', shopId })) && Boolean(await AuditLogModel.exists({ shopId, text: { $regex: '^MedBox24 \\(Root\\) gave 2 months free for a report' } })));
+  check('31 Jan + 1 month → 28 Feb (the month’s last day)', addMonths(new Date(Date.UTC(2027, 0, 31, 18, 29)), 1).toISOString() === '2027-02-28T18:29:00.000Z');
   const sus = await root.post(`/admin/shops/${shopId}/status`, { status: 'suspended', reason: 'Licence under review' });
   check('suspend → the shop can’t open (403)', sus.status === 200 && (await owner.get('/staff')).status === 403);
   await root.post(`/admin/shops/${shopId}/status`, { status: 'active', reason: 'Licence verified' });
@@ -94,7 +104,7 @@ async function main() {
   const sara = (await login('sara@medshop.test')).c;
   const amit = (await login('amit@medshop.test')).c;
   const vee = (await login('vee@medshop.test')).c;
-  check('viewer reads shops but can’t add days → 403', (await vee.get('/admin/shops')).status === 200 && (await vee.post(`/admin/shops/${shopId}/extend`, { days: 1, reason: 'trying it out' })).status === 403);
+  check('viewer reads shops but can’t add days → 403', (await vee.get('/admin/shops')).status === 200 && (await vee.post(`/admin/shops/${shopId}/extend`, { days: 1, reason: 'trying it out' })).status === 403 && (await vee.post(`/admin/shops/${shopId}/reward`, { reason: 'trying it out' })).status === 403);
   check('support adds days, can’t see payments or record money → 403', (await sara.post(`/admin/shops/${shopId}/extend`, { days: 1, reason: 'support fix' })).status === 200 && (await sara.get('/admin/payments')).status === 403 && (await sara.post('/admin/payments/manual', { shopId, planCode: 'monthly', reference: 'UTR123', reason: 'bank transfer' })).status === 403);
   check('only super changes plans, settings and the team', (await amit.put('/admin/packages', { packages: [], plans: [], reason: 'x'.repeat(6) })).status === 403 && (await sara.get('/admin/team')).status === 403);
 
@@ -240,8 +250,11 @@ async function main() {
   check('new price shows on the public plan list: ₹999 + 18% GST = ₹1,178.82', pl.status === 200 && data<{ code: string; price: number }[]>(await h.client().get('/plans')).find((p) => p.code === 'monthly')?.price === 117_882, code(pl));
   const st = await root.put('/admin/settings', { settings: { trialDays: 21, trialMaxUsers: 4, graceDays: 3, supportEmail: 'help@medshop.test', supportPhone: '1800 000 000', maintenance: { on: false, message: '' } }, reason: 'Longer trial for the launch' });
   check('settings saved', st.status === 200, code(st));
-  await root.put('/admin/settings', { settings: { trialDays: 21, trialMaxUsers: 4, graceDays: 3, supportEmail: 'help@medshop.test', supportPhone: '1800 000 000', legalName: 'MedBox24 Test LLP', address: '12 Park Street, Kolkata 700016', grievanceOfficer: 'Rina Das', maintenance: { on: true, message: 'Upgrade tonight 11 pm' } }, reason: 'Planned upgrade window' });
-  const pub = data<{ maintenance: { on: boolean; message: string }; supportEmail: string; legalName: string; address: string; grievanceOfficer: string }>(await h.client().get('/platform'));
+  const badWa = await root.put('/admin/settings', { settings: { trialDays: 21, trialMaxUsers: 4, graceDays: 3, supportEmail: 'help@medshop.test', supportPhone: '1800 000 000', whatsapp: '98300', maintenance: { on: false, message: '' } }, reason: 'WhatsApp for complaints' });
+  check('a WhatsApp number too short → 422 on that field', badWa.status === 422 && JSON.stringify(badWa.json.error?.details ?? '').includes('whatsapp'), code(badWa));
+  await root.put('/admin/settings', { settings: { trialDays: 21, trialMaxUsers: 4, graceDays: 3, supportEmail: 'help@medshop.test', supportPhone: '1800 000 000', whatsapp: '98300 12345', legalName: 'MedBox24 Test LLP', address: '12 Park Street, Kolkata 700016', grievanceOfficer: 'Rina Das', maintenance: { on: true, message: 'Upgrade tonight 11 pm' } }, reason: 'Planned upgrade window' });
+  const pub = data<{ maintenance: { on: boolean; message: string }; supportEmail: string; whatsapp: string; legalName: string; address: string; grievanceOfficer: string }>(await h.client().get('/platform'));
+  check('WhatsApp “98300 12345” is kept as 919830012345 and shown to every shop (public)', pub.whatsapp === '919830012345', pub.whatsapp);
   check('the shop app sees the maintenance notice and support email (public)', pub.maintenance.on && pub.maintenance.message === 'Upgrade tonight 11 pm' && pub.supportEmail === 'help@medshop.test');
   check('the legal pages get the company name, address and grievance officer (public)', pub.legalName === 'MedBox24 Test LLP' && pub.address === '12 Park Street, Kolkata 700016' && pub.grievanceOfficer === 'Rina Das', JSON.stringify(pub));
   const o2 = await h.signIn('kakoli@adm2.test');

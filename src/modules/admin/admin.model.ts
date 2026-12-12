@@ -79,6 +79,8 @@ const platformSchema = new Schema(
     graceDays: { type: Number, required: true, default: 7 },
     supportEmail: { type: String, default: '' },
     supportPhone: { type: String, default: '' },
+    /** Complaints and the report reward, by WhatsApp message only: digits with the country code; empty = hidden. */
+    whatsapp: { type: String, default: '' },
     /** Shown on the public Terms, Privacy and Contact pages. */
     legalName: { type: String, default: '' },
     address: { type: String, default: '' },

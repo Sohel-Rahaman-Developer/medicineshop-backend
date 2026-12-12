@@ -172,6 +172,12 @@ async function main() {
     await WebAddressModel.updateOne({ shopId: shop._id, status: { $in: ['requested', 'active', 'stopped'] } }, { $set: { slug: b.name, status: b.approve ? 'active' : 'requested', requestedAt: new Date(), requestedByName: 'Shop Owner' } }, { upsert: true });
     if (b.price) await PlatformSettingsModel.updateOne({ _id: 'platform' }, { $set: { webAddressPrice: b.price, ...(b.yearPrice ? { webAddressYearPrice: b.yearPrice } : {}) } }, { upsert: true });
   };
+  const { forgetPlatform } = await import('../src/modules/admin/platform.js');
+  /** v1.71.0: the complaints WhatsApp number; empty hides it again for the suites after. */
+  const seedWhatsapp = async (b: { number?: string }) => {
+    await PlatformSettingsModel.updateOne({ _id: 'platform' }, { $set: { whatsapp: b.number ?? '' } }, { upsert: true });
+    forgetPlatform();
+  };
   // v1.26: own domains are *.test here; their DNS "points" at this machine.
   const { OwnDomainModel } = await import('../src/modules/owndomain/own-domain.model.js');
   const own = await import('../src/modules/owndomain/own-domain.service.js');
@@ -208,14 +214,14 @@ async function main() {
   const lastMail = async (b: { email: string }) => (await EmailJobModel.findOne({ to: b.email }).sort({ _id: -1 }).lean())?.text ?? '';
 
   const helper = http.createServer((req, res) => {
-    if (req.method !== 'POST' || !['/otp', '/admin', '/support', '/idle', '/ai', '/chat', '/demo', '/plan', '/mail', '/category', '/field', '/field-otp', '/web', '/domain', '/backdate', '/ai-next', '/blog'].includes(req.url ?? '')) {
+    if (req.method !== 'POST' || !['/otp', '/admin', '/support', '/idle', '/ai', '/chat', '/demo', '/plan', '/mail', '/category', '/field', '/field-otp', '/web', '/whatsapp', '/domain', '/backdate', '/ai-next', '/blog'].includes(req.url ?? '')) {
       res.writeHead(404).end();
       return;
     }
     let raw = '';
     req.on('data', (c: Buffer) => (raw += c.toString()));
     req.on('end', () => {
-      const body = JSON.parse(raw) as { ads?: boolean; email: string; code: string; kind?: string; shopName?: string; minutes?: number; coins?: number; planCode?: string; chatOff?: boolean; name?: string; draftFor?: string; trialDays?: number; approve?: boolean; price?: number; yearPrice?: number; days?: number };
+      const body = JSON.parse(raw) as { ads?: boolean; email: string; code: string; kind?: string; shopName?: string; minutes?: number; coins?: number; planCode?: string; chatOff?: boolean; name?: string; draftFor?: string; trialDays?: number; approve?: boolean; price?: number; yearPrice?: number; days?: number; number?: string };
       // D105: the next AI answer (a prescription read), then the usual bill answer again.
       if (req.url === '/ai-next') {
         claude.queue.push({ bill: (JSON.parse(raw) as { answer: unknown }).answer, input: 2600, output: 700 });
@@ -229,7 +235,7 @@ async function main() {
         );
         return;
       }
-      (req.url === '/blog' ? seedBlog(body) : req.url === '/backdate' ? seedBackdate({ shopName: body.shopName, days: body.days }) : req.url === '/domain' ? seedDomain(body) : req.url === '/web' ? seedWeb(body) : req.url === '/field' ? seedField(body) : req.url === '/field-otp' ? h.seedOtp(body.email, body.code, 'field') : req.url === '/category' ? seedCategory({ shopName: body.shopName, name: body.name }) : req.url === '/plan' ? seedPlan(body) : req.url === '/demo' ? seedDemo(body) : req.url === '/chat' ? seedChat() : req.url === '/ai' ? seedAi(body) : req.url === '/admin' ? seedAdmin(body) : req.url === '/support' ? seedSupport(body) : req.url === '/idle' ? seedIdle(body) : h.seedOtp(body.email, body.code)).then(
+      (req.url === '/blog' ? seedBlog(body) : req.url === '/backdate' ? seedBackdate({ shopName: body.shopName, days: body.days }) : req.url === '/domain' ? seedDomain(body) : req.url === '/web' ? seedWeb(body) : req.url === '/whatsapp' ? seedWhatsapp(body) : req.url === '/field' ? seedField(body) : req.url === '/field-otp' ? h.seedOtp(body.email, body.code, 'field') : req.url === '/category' ? seedCategory({ shopName: body.shopName, name: body.name }) : req.url === '/plan' ? seedPlan(body) : req.url === '/demo' ? seedDemo(body) : req.url === '/chat' ? seedChat() : req.url === '/ai' ? seedAi(body) : req.url === '/admin' ? seedAdmin(body) : req.url === '/support' ? seedSupport(body) : req.url === '/idle' ? seedIdle(body) : h.seedOtp(body.email, body.code)).then(
         () => res.writeHead(204).end(),
         (err: unknown) => res.writeHead(500).end(String(err)),
       );

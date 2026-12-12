@@ -40,6 +40,8 @@ export const TYPES = {
   OFFLINE_SYNC: { label: 'Offline bills to check', group: 'stock', channels: ['inapp', 'email'] },
   // The owner must see a support request; it can't be switched off (D15).
   SUPPORT_ACCESS: { label: 'MedBox24 support access', group: 'system', channels: ['inapp'], locked: true },
+  // A report on WhatsApp that MedBox24 accepted: the thank-you can't be missed.
+  REPORT_REWARD: { label: 'Thank you from MedBox24', group: 'system', channels: ['inapp'], locked: true },
 } as const satisfies Record<string, TypeInfo>;
 
 export type NotificationType = keyof typeof TYPES;

@@ -12,6 +12,21 @@ export interface ReleaseNote {
 
 export const CHANGELOG: ReleaseNote[] = [
   {
+    version: '1.71.0',
+    date: '2026-12-12',
+    title: 'WhatsApp for complaints — and 2 months free for a good report',
+    shop: [
+      'Help line now shows MedBox24’s WhatsApp number for complaints and problems — messages only, no calls. Open WhatsApp starts a message with your shop’s name.',
+      'Found a serious problem, or have an idea that makes MedBox24 better? Send it on WhatsApp with a screenshot or a screen recording and explain it. If we accept it, your shop gets 2 more months free, and a thank-you on the bell says what for. We fix it or reply within 24 hours.',
+      'The dashboard shows the offer in one line until you close it. The website footer has the WhatsApp number too.',
+    ],
+    admin: [
+      'Platform settings: “WhatsApp for complaints” — 10 digits are taken as an Indian number; empty hides it everywhere.',
+      'A shop’s page: “Report reward · +2 months” — write what they reported; the plan grows 2 calendar months from its end (an ended plan from today), the owner is thanked in the app, and it is in both audit logs.',
+    ],
+    api: ['GET /platform returns whatsapp (digits with the country code, or empty). PUT /admin/settings takes whatsapp. POST /admin/shops/:id/reward { reason } (super, support). New notification type REPORT_REWARD (always on).'],
+  },
+  {
     version: '1.70.0',
     date: '2026-12-09',
     title: 'Attendance: its own menu',
