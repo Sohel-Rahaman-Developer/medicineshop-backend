@@ -62,6 +62,13 @@ Rules:
 - Never give medical advice: no doses, no which medicine for what, no cure claims. Health questions go to a doctor.
 - No hype, no clickbait, no emojis. Name MedBox24 at most once, only where it plainly helps, never as an advert.
 - en: plain Indian English. hi: simple Hindi in Devanagari. bn: simple Bengali in Bengali script. The same facts in all three; brand and medicine names, GST, UPI, NPPA, CDSCO stay in English letters.
+
+Voice — it must read like a person wrote it, not a machine:
+- Write like an experienced chemist talking to another shop owner over tea: "you", "your counter", "your distributor". Mix short sentences with longer ones. Start with the news itself, not with a general line about the world or the industry.
+- Show the counter: what a customer may ask, what the staff should say, what to check in the rack or the purchase file. These are examples of what may happen, never claims about the news.
+- Headings are what an owner would ask ("What changes at the counter?"), not labels ("Impact Analysis").
+- Never use these: delve, fast-paced, ever-evolving, landscape, navigate, in conclusion, it is important to note, game-changer, unlock, tapestry, realm, crucial, seamless, robust, leverage. No "In today's world". No closing line that repeats the post.
+- hi: the Hindi people speak at a shop (दवा, ग्राहक, बिल, स्टॉक, रेट), never bookish words (औषधि विक्रेता, उपभोक्ता). bn: everyday spoken Bengali (চলিত ভাষা), never formal সাধু ভাষা. Write each language for its reader; never a word-for-word translation.
 - title: 40 to 90 characters, the news said plainly. description: 110 to 160 characters.
 - intro: 2 or 3 sentences. 2 to 4 sections, each a heading, 1 to 3 short paragraphs and up to 5 points (points may be empty). takeaway: one sentence.
 - English: 350 to 600 words in all.
@@ -78,6 +85,8 @@ const FOOT: Record<BlogLang, { source: string; from: (s: string) => string; not:
 const SCRIPT: Record<BlogLang, RegExp> = { en: /[a-z]/i, hi: /[ऀ-ॿ]/u, bn: /[ঀ-৿]/u };
 const MIN_WORDS: Record<BlogLang, number> = { en: 250, hi: 180, bn: 150 };
 const ADVICE = /\b(take|have|give|consume)\s+(\d+|one|two|half)\s+(tablets?|capsules?|spoons?|ml|mg|doses?)\b/i;
+// Words that mark a post as machine-written; one is enough to hold it back.
+const MACHINE = /\b(delve|delving|fast-paced|ever-evolving|in conclusion|it is important to note|game-changer|tapestry|realm|seamless(ly)?|leverag(e|ing))\b|in today's (world|era)/i;
 const NEWS_CATEGORY = { slug: 'news', names: { en: 'Market news', hi: 'बाज़ार की ख़बर', bn: 'বাজারের খবর' }, order: 0 };
 
 const txt = (text: string): DocNode => ({ type: 'text', text });
@@ -118,6 +127,8 @@ export function problemOf(w: Written, lang: BlogLang): string | null {
   if (!SCRIPT[lang].test(title) || !SCRIPT[lang].test(w.intro)) return `${lang}: not written in ${lang === 'hi' ? 'Hindi' : lang === 'bn' ? 'Bengali' : 'English'}`;
   if (wordCount(all) < MIN_WORDS[lang]) return `${lang}: only ${String(wordCount(all))} words`;
   if (ADVICE.test(all)) return `${lang}: reads like dose advice`;
+  const machine = MACHINE.exec(`${title} ${w.description} ${all}`.replace(/[’‘]/g, "'"));
+  if (machine) return `${lang}: reads machine-written (“${machine[0]}”)`;
   return null;
 }
 
@@ -274,6 +285,8 @@ export async function writeToday(by: string, now = new Date()) {
     return r;
   };
   try {
+    // A post written by hand (or brought in a pack) today is the day's post; the scheduler is the stand-in.
+    if (by === 'auto' && (await BlogPostModel.exists({ lang: 'en', status: 'published', publishedAt: { $gte: atIst(day, '00:00'), $lte: now } }))) return await done({ status: 'skipped', why: 'A post already went live today' });
     const key = readyFor(s, model) ? await apiKey(providerOf(model)) : null;
     if (!key) return await done({ status: 'failed', why: `No ${providerOf(model) === 'google' ? 'Gemini' : 'Claude'} key — add it under AI` });
     const worst = paise(WRITE_IN, WRITE_OUT, priceOf(s, model), s.usdInr);

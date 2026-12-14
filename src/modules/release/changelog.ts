@@ -12,6 +12,17 @@ export interface ReleaseNote {
 
 export const CHANGELOG: ReleaseNote[] = [
   {
+    version: '1.75.2',
+    date: '2026-12-14',
+    title: 'The daily news post reads like a person wrote it',
+    shop: [],
+    admin: [
+      'Blog → Daily news post: the AI now writes like a chemist talking to another shop owner — plain spoken Hindi and Bengali, real counter moments, questions as headings. A post with machine-made phrases (“delve”, “in today’s world”, “in conclusion” …) is held back, never live.',
+      'On a day a post already went live (written by hand or imported), the scheduled post stands aside. Set Write at to the evening to make it a stand-in.',
+    ],
+    api: [],
+  },
+  {
     version: '1.75.1',
     date: '2026-12-14',
     title: 'One more news post on a day',

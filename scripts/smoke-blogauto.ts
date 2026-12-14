@@ -161,6 +161,7 @@ async function main() {
   await bad('2026-12-20', 3, { pick: 7 }, 'not on the list', 'a headline number not on the list → failed');
   await bad('2026-12-21', 4, { bn: written('bn', { sections: [{ heading: 'ছোট', paragraphs: ['খুব ছোট লেখা।'], points: [] }], intro: 'খুব ছোট।', takeaway: '' }) }, 'words', 'too few words → failed');
   await bad('2026-12-22', 5, { en: written('en', { title: 'Short' }) }, 'title', 'a 5-letter title → failed');
+  await bad('2026-12-11', 12, { en: written('en', { intro: 'In today’s fast-paced world, every chemist must delve into what this price list means for the shop.' }) }, 'machine-written', 'machine words (“In today’s world”, “delve”) → failed, never live');
   feed.items = fresh('2026-12-23', 6);
   fake.queue.push({ text: 'not json at all' });
   const r5 = await write('2026-12-23');
@@ -170,7 +171,7 @@ async function main() {
   const r6 = await write('2026-12-24');
   check('the AI down → failed, “could not be reached”, the monitor told', r6?.status === 'failed' && r6.why.includes('could not be reached') && Boolean(await SignalModel.exists({ kind: 'ai_fail' })), JSON.stringify(r6?.why));
   const tries = await EmailJobModel.countDocuments({ kind: 'blog_auto', subject: { $regex: 'no post today' } });
-  check('each failed day emails the admins; skipped days do not', tries === 8, String(tries));
+  check('each failed day emails the admins; skipped days do not', tries === 9, String(tries));
 
   section('8. A failed day can be tried again by hand');
   feed.items = fresh('2026-12-24', 8);
@@ -231,6 +232,15 @@ async function main() {
   feed.items = fresh('2027-01-06', 30);
   check('while one is being written, another by hand → 409', await write('2027-01-06').then(() => false, (e: unknown) => (e as { status?: number }).status === 409));
   check('…one stuck over 15 minutes is taken over', (await auto.writeToday('Root', new Date(morning('2027-01-06').getTime() + 16 * 60_000)).catch(() => null))?.day === '2027-01-06');
+
+  section('13. A post already live today: the scheduler stands aside');
+  await BlogPostModel.updateMany({ slug: m1?.slug }, { $set: { publishedAt: new Date(morning('2027-01-07').getTime() - H) } });
+  const before = fake.seen.length;
+  const r8 = await auto.writeToday('auto', morning('2027-01-07'));
+  check('skipped “A post already went live today”; the AI not asked, nothing spent', r8?.status === 'skipped' && r8.why.includes('already went live') && r8.costPaise === 0 && fake.seen.length === before, JSON.stringify(r8?.why));
+  feed.items = fresh('2027-01-07', 40);
+  fake.queue.push({ say: JSON.stringify(answer()), input: 2000, output: 8000 });
+  check('…but a super admin may still write one by hand', (await write('2027-01-07'))?.status === 'done');
 
   await fake.close();
   await new Promise<void>((ok) => news.close(() => { ok(); }));
