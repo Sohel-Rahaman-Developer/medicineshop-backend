@@ -25,6 +25,9 @@ const postSchema = new Schema(
     /** A future time keeps a published post off the site until then. */
     publishedAt: { type: Date, default: null },
     words: { type: Number, default: 0 },
+    /** D126: the news a daily post is about, linked at its end; auto = written by the daily job. */
+    source: { type: new Schema({ name: { type: String, required: true }, url: { type: String, required: true } }, { _id: false }), default: null },
+    auto: { type: Boolean, default: false },
     createdBy: { type: String, required: true },
     updatedBy: { type: String, required: true },
   },
@@ -32,6 +35,7 @@ const postSchema = new Schema(
 );
 postSchema.index({ lang: 1, slug: 1 }, { unique: true });
 postSchema.index({ status: 1, lang: 1, publishedAt: -1 });
+postSchema.index({ 'source.url': 1 }, { sparse: true });
 
 export type BlogPost = InferSchemaType<typeof postSchema> & { _id: Types.ObjectId; createdAt: Date; updatedAt: Date };
 export const BlogPostModel = model('BlogPost', postSchema);
@@ -68,8 +72,44 @@ const settingSchema = new Schema(
     adClient: { type: String, default: '' },
     slotList: { type: String, default: '' },
     slotArticle: { type: String, default: '' },
+    /** D126: the daily news post — written at autoAt (IST), live at autoPublishAt, AI cost under autoBudgetUsd a month. */
+    autoOn: { type: Boolean, default: false },
+    autoAt: { type: String, default: '07:30' },
+    autoPublishAt: { type: String, default: '09:00' },
+    autoBudgetUsd: { type: Number, default: 5 },
+    autoTopics: { type: [String], default: [] },
+    autoBy: { type: String, default: '' },
+    autoUpdatedAt: { type: Date, default: null },
     updatedBy: { type: String, default: '' },
   },
   { timestamps: true, versionKey: false },
 );
 export const BlogSettingModel = model('BlogSetting', settingSchema);
+
+/** D126: one row per IST day the daily post was tried; the unique day is the lock, so it runs once. */
+export const AUTO_STATUS = ['running', 'done', 'skipped', 'failed'] as const;
+const runSchema = new Schema(
+  {
+    day: { type: String, required: true, unique: true },
+    status: { type: String, enum: AUTO_STATUS, required: true },
+    by: { type: String, required: true },
+    model: { type: String, default: '' },
+    freeTier: { type: Boolean, default: false },
+    news: { type: Number, default: 0 },
+    headline: { type: String, default: '' },
+    source: { type: new Schema({ name: String, url: String }, { _id: false }), default: null },
+    slug: { type: String, default: '' },
+    title: { type: String, default: '' },
+    postId: { type: Schema.Types.ObjectId, default: null },
+    publishAt: { type: Date, default: null },
+    why: { type: String, default: '' },
+    inputTokens: { type: Number, default: 0 },
+    outputTokens: { type: Number, default: 0 },
+    costPaise: { type: Number, default: 0 },
+    ms: { type: Number, default: 0 },
+  },
+  { timestamps: true, versionKey: false },
+);
+runSchema.index({ createdAt: -1 });
+export type BlogAutoRun = InferSchemaType<typeof runSchema> & { _id: Types.ObjectId; createdAt: Date };
+export const BlogAutoRunModel = model('BlogAutoRun', runSchema);

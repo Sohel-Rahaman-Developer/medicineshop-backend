@@ -497,3 +497,29 @@ Paid to you: ${r.net}
 Your payslip is attached as a PDF. Questions? Ask at ${r.shop}.`,
   };
 }
+
+/** D126: the daily blog post was written (live at its time) or could not be — to the super admins. */
+export function blogAutoEmail(r: { status: 'done' | 'failed'; title: string; why: string; source: string; publishAt: Date | null; liveUrl: string; costUsd: number }) {
+  const t = THEMES.admin;
+  const when = r.publishAt ? r.publishAt.toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata' }) : '';
+  const consoleUrl = `${env.ADMIN_APP_URL}/blog`;
+  if (r.status === 'done') {
+    return {
+      subject: `${BRAND} blog — today: ${r.title}`.slice(0, 160),
+      html: shell({
+        theme: t,
+        preheader: r.title.slice(0, 140),
+        eyebrow: 'Daily blog post',
+        title: 'Today’s post is written',
+        intro: 'Written by AI from today’s news, in English, Hindi and Bengali. It goes live by itself; take it down in the console if anything is wrong.',
+        body: `${rows([['Title', r.title], ['News from', r.source], ['Live at', `${when} IST`], ['AI cost', `$${r.costUsd.toFixed(3)}`]])}${button(r.liveUrl, 'Read the post', t)}${note(`Something wrong? Blog → Daily news post → <b>Take down</b> takes off all three languages: <a href="${esc(consoleUrl)}">${esc(consoleUrl)}</a>`, 'warn')}`,
+      }),
+      text: `${BRAND} — today's blog post is written\n\n${r.title}\nNews from: ${r.source}\nLive at: ${when} IST\nAI cost: $${r.costUsd.toFixed(3)}\n\nRead: ${r.liveUrl}\nTake it down: ${consoleUrl} → Daily news post → Take down`,
+    };
+  }
+  return {
+    subject: `${BRAND} blog — no post today: ${r.why}`.slice(0, 160),
+    html: shell({ theme: t, preheader: r.why.slice(0, 140), eyebrow: 'Daily blog post', title: 'No post today', intro: 'The daily post could not be written. Nothing went on the blog.', body: `${rows([['Why', r.why]])}${button(consoleUrl, 'Open the blog', t)}` }),
+    text: `${BRAND} — no blog post today\n\nWhy: ${r.why}\n\n${consoleUrl}`,
+  };
+}

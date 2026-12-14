@@ -12,6 +12,19 @@ export interface ReleaseNote {
 
 export const CHANGELOG: ReleaseNote[] = [
   {
+    version: '1.75.0',
+    date: '2026-12-14',
+    title: 'Daily news post on the blog',
+    shop: [],
+    admin: [
+      'Blog → Daily news post: once a day (Write at, IST) the server reads the last day’s news for medical stores on Google News — your topics, like NPPA prices, CDSCO alerts, UPI or WhatsApp down, GST, dengue — and the platform AI (the Ask AI model and key) writes one post in English, Hindi and Bengali. It goes live at “Live at” in the Market news category, with a cover drawn by code (no AI picture) and the news source linked at the end.',
+      'Code checks every post before it goes live: the right letters for each language, enough words, a sensible title and summary, no dose advice, a headline from today’s list never used before. A day with no useful news is skipped; a failed day says why.',
+      'AI a month ($): at the limit the post stops until next month; each day’s AI cost is shown and counts in AI → Credits.',
+      'Super admins get an email for each written post (and for a day with no post); Take down takes all three languages off the blog as drafts. Write today’s post now tries it at once.',
+    ],
+    api: ['GET/PUT /admin/blog/auto, POST /admin/blog/auto/run, POST /admin/blog/auto/runs/:id/takedown. A blog post may carry source { name, url } and auto.'],
+  },
+  {
     version: '1.74.0',
     date: '2026-12-12',
     title: 'Tamil and Telugu',

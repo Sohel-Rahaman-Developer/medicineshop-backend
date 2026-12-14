@@ -36,6 +36,7 @@ import { aiSettings } from '../ai/ai-settings';
 import { noticesDue } from '../ai/price-changes';
 import { aiCreditEmail, aiPriceEmail } from '../../services/email-templates';
 import { gateway } from '../subscription/gateway';
+import { autoTick } from '../blog/blog-auto';
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -280,6 +281,13 @@ export async function tick(now = new Date()) {
       await signal('job_fail', now);
     });
   }
+  // D126: the daily blog post once its writing time has come; it runs beside the tick.
+  const blog = await autoTick(clock, now).catch(async (err: unknown) => {
+    logger.error({ err }, 'Daily blog post check failed');
+    await signal('job_fail', now);
+    return false;
+  });
+  if (blog) ran.push('blogauto');
   for (const s of shops) {
     const n = s.settings.notifications;
     const email = n?.emailEnabled ?? true;

@@ -15,7 +15,7 @@ export const PAGE_OUT = 8000;
 /** Gemini answers at most 65,536 tokens; Claude more — one ceiling for both. */
 export const MAX_OUT = 64_000;
 
-const paise = (tokensIn: number, tokensOut: number, p: Price, usdInr: number) => Math.ceil(((tokensIn * Math.max(p.input, p.cacheWrite) + tokensOut * p.output) * usdInr * 100) / 1_000_000);
+export const paise = (tokensIn: number, tokensOut: number, p: Price, usdInr: number) => Math.ceil(((tokensIn * Math.max(p.input, p.cacheWrite) + tokensOut * p.output) * usdInr * 100) / 1_000_000);
 
 /** What a pack's token brings in, 18% GST out, rounded down — to the paisa, or to 0.01 paise under one (₹0.01 → 0.84). */
 export const perToken = (k: { price: number; coins: number }) => {

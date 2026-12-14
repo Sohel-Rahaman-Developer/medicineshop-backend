@@ -4,6 +4,7 @@ import { AppError } from '../../core/errors';
 import type { AdminActor } from '../admin/admin-auth';
 import { log } from '../admin/admin.service';
 import { AskQuestionModel } from '../ask/ask.model';
+import { BlogAutoRunModel } from '../blog/blog.model';
 import { PROVIDER_NAME, aiSettings } from './ai-settings';
 import { AI_MODELS, AI_MODEL_IDS, AI_PROVIDERS, AiReadModel, type AiProvider } from './ai.model';
 
@@ -36,11 +37,12 @@ export async function credits() {
       if (since) {
         // Free-tier calls cost nothing, so they don't eat into the credit.
         const match = { createdAt: { $gte: since }, model: { $in: modelsOf(p) }, freeTier: { $ne: true } };
-        const [r, q] = await Promise.all([
+        const [r, q, b] = await Promise.all([
           AiReadModel.aggregate<{ cost: number }>([{ $match: match }, { $group: { _id: null, cost: { $sum: '$costPaise' } } }]),
           AskQuestionModel.aggregate<{ cost: number }>([{ $match: match }, { $group: { _id: null, cost: { $sum: '$costPaise' } } }]),
+          BlogAutoRunModel.aggregate<{ cost: number }>([{ $match: match }, { $group: { _id: null, cost: { $sum: '$costPaise' } } }]),
         ]);
-        spentPaise = (r[0]?.cost ?? 0) + (q[0]?.cost ?? 0);
+        spentPaise = (r[0]?.cost ?? 0) + (q[0]?.cost ?? 0) + (b[0]?.cost ?? 0);
       }
       const loadedUsd = cents(topups.reduce((a, t) => a + t.usd, 0));
       const spentUsd = cents(spentPaise / 100 / s.usdInr);

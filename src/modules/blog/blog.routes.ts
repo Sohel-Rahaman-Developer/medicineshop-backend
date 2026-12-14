@@ -8,6 +8,7 @@ import { idParams } from '../../core/zod';
 import { adminOf, requireAdminRole } from '../admin/admin-auth';
 import { BLOG_LANGS, type BlogLang } from './blog.model';
 import * as svc from './blog.service';
+import * as auto from './blog-auto';
 import { adminListQuery, adsSchema, categorySchema, listQuery, postSchema, removeSchema, slug, type AdsInput, type CategoryInput, type PostInput } from './blog.validation';
 
 const superOnly = requireAdminRole('super');
@@ -31,6 +32,12 @@ blogAdminRouter.post('/images', superOnly, validate({ body: z.object({ image: z.
 
 blogAdminRouter.get('/ads', asyncHandler(async (_req: Request, res: Response) => { fetched(res, await svc.ads()); }));
 blogAdminRouter.put('/ads', superOnly, validate({ body: adsSchema }), asyncHandler(async (req: Request, res: Response) => { const a = await svc.saveAds(adminOf(req), req.body as AdsInput, req.ip); sent(res, a, a.adsOn ? 'Ads on — they show on blog pages' : 'Ads off'); }));
+
+// D126: the daily news post — settings, the last 30 days, write today's now, take one down.
+blogAdminRouter.get('/auto', asyncHandler(async (_req: Request, res: Response) => { fetched(res, await auto.autoOverview()); }));
+blogAdminRouter.put('/auto', superOnly, validate({ body: auto.autoSchema }), asyncHandler(async (req: Request, res: Response) => { const a = await auto.saveAuto(adminOf(req), req.body as auto.AutoInput, req.ip); sent(res, a, a.autoOn ? `On — written at ${a.autoAt}, live at ${a.autoPublishAt} (IST)` : 'Daily news post off'); }));
+blogAdminRouter.post('/auto/run', superOnly, asyncHandler(async (req: Request, res: Response) => { sent(res, await auto.writeNow(adminOf(req), req.ip), 'Writing today’s post — it shows here in a minute or two'); }));
+blogAdminRouter.post('/auto/runs/:id/takedown', superOnly, validate({ params: idParams, body: removeSchema }), asyncHandler(async (req: Request, res: Response) => { sent(res, await auto.takeDown(adminOf(req), id(req), (req.body as { reason: string }).reason, req.ip), 'Taken down — kept as drafts'); }));
 
 /** Public: the blog for the website (live posts only), its pictures and whether ads show. */
 export const blogRouter = Router();
