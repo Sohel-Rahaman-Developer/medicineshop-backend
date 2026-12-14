@@ -86,7 +86,7 @@ const settingSchema = new Schema(
 );
 export const BlogSettingModel = model('BlogSetting', settingSchema);
 
-/** D126: one row per IST day the daily post was tried; the unique day is the lock, so it runs once. */
+/** D126: one row per daily post tried; day (YYYY-MM-DD, or ~2/~3 for posts asked by hand) is unique, the lock. */
 export const AUTO_STATUS = ['running', 'done', 'skipped', 'failed'] as const;
 const runSchema = new Schema(
   {

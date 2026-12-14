@@ -141,7 +141,7 @@ async function spentPaise(now: Date) {
   return r?.paise ?? 0;
 }
 
-const runOut = (r: BlogAutoRun) => ({ id: String(r._id), day: r.day, status: r.status, by: r.by, model: r.model in AI_MODELS ? AI_MODELS[r.model as AiModelId].name : r.model, news: r.news, headline: r.headline, source: r.source, slug: r.slug, title: r.title, publishAt: r.publishAt, why: r.why, costPaise: r.costPaise, at: r.createdAt });
+const runOut = (r: BlogAutoRun) => ({ id: String(r._id), day: dayOfKey(r.day), status: r.status, by: r.by, model: r.model in AI_MODELS ? AI_MODELS[r.model as AiModelId].name : r.model, news: r.news, headline: r.headline, source: r.source, slug: r.slug, title: r.title, publishAt: r.publishAt, why: r.why, costPaise: r.costPaise, at: r.createdAt });
 
 /** The console's card: settings, AI ready or not, this month's cost and the last 30 days. */
 export async function autoOverview(now = new Date()) {
@@ -195,20 +195,45 @@ function parseAnswer(raw: string): Answer | null {
 
 const hoursAgo = (at: Date, now: Date) => Math.max(0, Math.round((now.getTime() - at.getTime()) / 3_600_000));
 
-/** Takes today's run row — the lock. A by-hand try may replace a failed, skipped or stuck one; never a written one. */
-async function claimDay(day: string, by: string, now: Date) {
-  try {
-    return await BlogAutoRunModel.create({ day, status: 'running', by });
-  } catch (err) {
-    if ((err as { code?: number }).code !== 11000) throw err;
+/** The scheduler writes one a day; a super admin may add more by hand, up to this many a day in all. */
+export const MOST_A_DAY = 3;
+const slotKey = (day: string, n: number) => (n === 1 ? day : `${day}~${String(n)}`);
+export const dayOfKey = (key: string) => key.slice(0, 10);
+
+/** The first slot of the day not yet written; throws while one is being written or when all are written. */
+async function freeSlot(day: string, now: Date) {
+  const rows = await BlogAutoRunModel.find({ day: { $regex: `^${day}` } }).lean<BlogAutoRun[]>();
+  if (rows.some((r) => r.status === 'running' && now.getTime() - r.createdAt.getTime() < STUCK_MS)) throw AppError.conflict('Today’s post is being written — wait a minute', { reason: 'RUNNING' });
+  for (let n = 1; n <= MOST_A_DAY; n++) {
+    const key = slotKey(day, n);
+    const old = rows.find((r) => r.day === key);
+    if (old?.status !== 'done') return { key, old };
   }
-  if (by === 'auto') return null;
-  const old = await BlogAutoRunModel.findOne({ day }).lean<BlogAutoRun>();
-  if (old?.status === 'done') throw AppError.conflict('Today’s post is already written — take it down first to write another', { reason: 'DONE_TODAY' });
-  if (old?.status === 'running' && now.getTime() - old.createdAt.getTime() < STUCK_MS) throw AppError.conflict('Today’s post is being written — wait a minute', { reason: 'RUNNING' });
+  throw AppError.conflict(`${String(MOST_A_DAY)} posts are already written today — that is the most a day`, { reason: 'DONE_TODAY' });
+}
+
+/** Takes a run row — the lock. A by-hand try takes the day's next slot, or replaces a failed, skipped or stuck one; never a written one. */
+async function claimDay(day: string, by: string, now: Date) {
+  if (by === 'auto') {
+    try {
+      return await BlogAutoRunModel.create({ day, status: 'running', by });
+    } catch (err) {
+      if ((err as { code?: number }).code !== 11000) throw err;
+      return null;
+    }
+  }
+  const { key, old } = await freeSlot(day, now);
+  if (!old) {
+    try {
+      return await BlogAutoRunModel.create({ day: key, status: 'running', by });
+    } catch (err) {
+      if ((err as { code?: number }).code !== 11000) throw err;
+      throw AppError.conflict('Today’s post is being written — wait a minute', { reason: 'RUNNING' });
+    }
+  }
   // The old row's cost stays counted: its tokens move into the new row.
   const row = await BlogAutoRunModel.findOneAndUpdate(
-    { day, status: { $ne: 'done' }, updatedAt: old?.updatedAt },
+    { day: key, status: { $ne: 'done' }, updatedAt: old.updatedAt },
     { $set: { status: 'running', by, why: '', headline: '', title: '', slug: '', postId: null, publishAt: null, source: null } },
     { returnDocument: 'after' },
   ).lean<BlogAutoRun>();
@@ -292,8 +317,9 @@ export async function writeToday(by: string, now = new Date()) {
     }
 
     const cat = await BlogCategoryModel.findOneAndUpdate({ slug: NEWS_CATEGORY.slug }, { $setOnInsert: NEWS_CATEGORY }, { upsert: true, returnDocument: 'after' }).lean();
-    let slug = slugOf(a.slug, day);
-    if (await BlogPostModel.exists({ slug })) slug = `${slug.slice(0, 76)}-2`;
+    const base = slugOf(a.slug, day);
+    let slug = base;
+    for (let n = 2; await BlogPostModel.exists({ slug }); n++) slug = `${base.slice(0, 76)}-${String(n)}`;
     const at = atIst(day, set.autoPublishAt);
     const publishAt = at > now ? at : now;
     const tags = [...new Set(a.tags.map((t) => t.toLowerCase().replace(/[^a-z0-9 -]/g, '').trim().slice(0, 30)).filter((t) => t.length >= 2))].slice(0, 5);
@@ -329,10 +355,8 @@ export async function autoTick(clock: string, now: Date) {
 /** A super admin's "Write today's post now": starts it and answers at once; the card shows it when done. */
 export async function writeNow(a: AdminActor, ip?: string, now = new Date()) {
   const day = istIsoDay(now);
-  const old = await BlogAutoRunModel.findOne({ day }).lean<BlogAutoRun>();
-  if (old?.status === 'done') throw AppError.conflict('Today’s post is already written — take it down first to write another', { reason: 'DONE_TODAY' });
-  if (old?.status === 'running' && now.getTime() - old.createdAt.getTime() < STUCK_MS) throw AppError.conflict('Today’s post is being written — wait a minute', { reason: 'RUNNING' });
-  await log(a, 'blog_auto_run', 'write today’s news post now', 'asked for today’s news post', undefined, undefined, ip);
+  const { key } = await freeSlot(day, now);
+  await log(a, 'blog_auto_run', 'write today’s news post now', key === day ? 'asked for today’s news post' : 'asked for one more news post today', undefined, undefined, ip);
   void writeToday(a.name, now).catch((err: unknown) => {
     logger.error({ err }, 'Daily blog post failed');
   });

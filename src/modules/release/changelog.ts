@@ -12,6 +12,14 @@ export interface ReleaseNote {
 
 export const CHANGELOG: ReleaseNote[] = [
   {
+    version: '1.75.1',
+    date: '2026-12-14',
+    title: 'One more news post on a day',
+    shop: [],
+    admin: ['Blog → Daily news post: once today’s post is written, “Write one more post now” writes another on fresh news — up to 3 a day, one at a time. The daily post itself still runs once.'],
+    api: ['POST /admin/blog/auto/run takes the day’s next slot (409 DONE_TODAY after 3).'],
+  },
+  {
     version: '1.75.0',
     date: '2026-12-14',
     title: 'Daily news post on the blog',

@@ -128,7 +128,6 @@ async function main() {
   check(`the cost is kept: (2,500 × $0.10 + 9,000 × $0.50) / 1M × ₹88 = ${String(costPaise)} paise`, r1?.costPaise === costPaise && r1.inputTokens === 2500 && r1.outputTokens === 9000, String(r1?.costPaise));
   const mail = await EmailJobModel.findOne({ kind: 'blog_auto', subject: { $regex: 'today: NPPA' } }).lean();
   check('the super admins get the title, the link and how to take it down', Boolean(mail?.text.includes('/blog/nppa-cuts-prices-of-35-medicines-2026-12-14') && mail.text.includes('Take down')), mail?.subject ?? '');
-  check('once a day: a second try that day → 409', await auto.writeToday('Root', morning('2026-12-14')).then(() => false, (e: unknown) => (e as { status?: number }).status === 409));
 
   section('5. Live only at its time, then on the public blog');
   check('before 09:00 the public does not see it', (await pub.get(`/blog/posts/en/${r1?.slug ?? ''}`)).status === (Date.now() < new Date('2026-12-14T09:00:00+05:30').getTime() ? 404 : 200));
@@ -173,7 +172,7 @@ async function main() {
   const tries = await EmailJobModel.countDocuments({ kind: 'blog_auto', subject: { $regex: 'no post today' } });
   check('each failed day emails the admins; skipped days do not', tries === 8, String(tries));
 
-  section('8. A failed day can be tried again by hand; a written one cannot');
+  section('8. A failed day can be tried again by hand');
   feed.items = fresh('2026-12-24', 8);
   fake.queue.push({ say: JSON.stringify(answer()), input: 2000, output: 8000 });
   const again = await write('2026-12-24');
@@ -212,6 +211,26 @@ async function main() {
   check('taken down: the three posts are drafts, the day says who and why, audited', down.status === 200 && data<{ posts: number }>(down).posts === 3 && (await BlogPostModel.countDocuments({ slug: r1?.slug, status: 'draft' })) === 3 && (await runOf('2026-12-14'))?.why.includes('Taken down by Root') === true && Boolean(await AdminAuditModel.exists({ action: 'blog_auto_takedown' })), code(down));
   check('…off the public blog', (await pub.get(`/blog/posts/hi/${r1?.slug ?? ''}`)).status === 404);
   check('a day with nothing live → 409', (await root.post(`/admin/blog/auto/runs/${run?.id ?? ''}/takedown`, { reason: 'wrong facts in it' })).status === 409);
+
+  section('12. More posts on a day, by hand: three at most');
+  const more = async (n: number) => {
+    feed.items = fresh('2027-01-05', 20 + n);
+    fake.queue.push({ say: JSON.stringify(answer()), input: 2000, output: 8000 });
+    return write('2027-01-05');
+  };
+  const m1 = await more(1);
+  const m2 = await more(2);
+  const m3 = await more(3);
+  check('three by hand the same day → three written, each its own address and news', [m1, m2, m3].every((r) => r?.status === 'done') && m1?.slug === 'nppa-cuts-prices-of-35-medicines-2027-01-05' && m2?.slug === `${m1.slug}-2` && m3?.slug === `${m1.slug}-3` && new Set([m1.source?.url, m2.source?.url, m3.source?.url]).size === 3, JSON.stringify([m1?.slug, m2?.slug, m3?.slug]));
+  check('…kept as 2027-01-05, 2027-01-05~2, 2027-01-05~3', m1?.day === '2027-01-05' && m2?.day === '2027-01-05~2' && m3?.day === '2027-01-05~3');
+  check('a fourth → 409 “3 posts are already written today”', await write('2027-01-05').then(() => false, (e: unknown) => (e as { status?: number; message?: string }).status === 409 && String((e as { message?: string }).message).includes('3 posts')));
+  check('the scheduler adds none: the day is taken', !(await auto.autoTick('08:00', morning('2027-01-05'))));
+  const cardDay = data<{ runs: { day: string }[] }>(await viewer.get('/admin/blog/auto')).runs.filter((r) => r.day === '2027-01-05').length;
+  check('the card shows all three under the plain day', cardDay === 3, String(cardDay));
+  await BlogAutoRunModel.collection.insertOne({ day: '2027-01-06', status: 'running', by: 'Root', costPaise: 0, createdAt: morning('2027-01-06'), updatedAt: morning('2027-01-06') });
+  feed.items = fresh('2027-01-06', 30);
+  check('while one is being written, another by hand → 409', await write('2027-01-06').then(() => false, (e: unknown) => (e as { status?: number }).status === 409));
+  check('…one stuck over 15 minutes is taken over', (await auto.writeToday('Root', new Date(morning('2027-01-06').getTime() + 16 * 60_000)).catch(() => null))?.day === '2027-01-06');
 
   await fake.close();
   await new Promise<void>((ok) => news.close(() => { ok(); }));
