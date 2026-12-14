@@ -27,6 +27,10 @@ export const postSchema = z
   .refine((p) => !p.coverId || p.coverAlt.length >= 5, { message: 'Say what the cover picture shows (5 letters or more)', path: ['coverAlt'] });
 export type PostInput = z.infer<typeof postSchema>;
 
+/** A live post (every language of it) moved to another day that has passed. */
+export const dateSchema = z.object({ slug, publishedAt: z.coerce.date() }).strict();
+export type DateInput = z.infer<typeof dateSchema>;
+
 export const adsSchema = z
   .object({
     adsOn: z.boolean(),

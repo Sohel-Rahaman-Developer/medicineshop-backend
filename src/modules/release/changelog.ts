@@ -12,6 +12,16 @@ export interface ReleaseNote {
 
 export const CHANGELOG: ReleaseNote[] = [
   {
+    version: '1.75.3',
+    date: '2026-12-14',
+    title: 'Move live blog posts to an earlier day',
+    shop: [],
+    admin: [
+      'Blog → Import posts takes a dates file: each live post named in it moves to the day given — every language of it, text untouched. A day still to come is refused; use Schedule for that.',
+    ],
+    api: ['PUT /admin/blog/dates (super admin): { slug, publishedAt } moves every live language of a post to a time that has passed; the edit time stays.'],
+  },
+  {
     version: '1.75.2',
     date: '2026-12-14',
     title: 'The daily news post reads like a person wrote it',

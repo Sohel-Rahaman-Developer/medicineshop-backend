@@ -9,7 +9,7 @@ import { adminOf, requireAdminRole } from '../admin/admin-auth';
 import { BLOG_LANGS, type BlogLang } from './blog.model';
 import * as svc from './blog.service';
 import * as auto from './blog-auto';
-import { adminListQuery, adsSchema, categorySchema, listQuery, postSchema, removeSchema, slug, type AdsInput, type CategoryInput, type PostInput } from './blog.validation';
+import { adminListQuery, adsSchema, categorySchema, dateSchema, listQuery, postSchema, removeSchema, slug, type AdsInput, type CategoryInput, type DateInput, type PostInput } from './blog.validation';
 
 const superOnly = requireAdminRole('super');
 const id = (req: Request) => (req.params as { id: string }).id;
@@ -22,6 +22,7 @@ blogAdminRouter.get('/posts/:id', validate({ params: idParams }), asyncHandler(a
 blogAdminRouter.post('/posts', superOnly, validate({ body: postSchema }), asyncHandler(async (req: Request, res: Response) => { const p = await svc.createPost(adminOf(req), req.body as PostInput, req.ip); created(res, p, p.status === 'draft' ? 'Draft saved' : p.scheduled ? 'Scheduled' : 'Published'); }));
 blogAdminRouter.put('/posts/:id', superOnly, validate({ params: idParams, body: postSchema }), asyncHandler(async (req: Request, res: Response) => { const p = await svc.updatePost(adminOf(req), id(req), req.body as PostInput, req.ip); sent(res, p, p.status === 'draft' ? 'Draft saved' : p.scheduled ? 'Scheduled' : 'Saved — live on the blog'); }));
 blogAdminRouter.put('/posts/:id/featured', superOnly, validate({ params: idParams, body: z.object({ featured: z.boolean() }).strict() }), asyncHandler(async (req: Request, res: Response) => { const f = (req.body as { featured: boolean }).featured; sent(res, await svc.setFeatured(adminOf(req), id(req), f, req.ip), f ? 'Featured' : 'No longer featured'); }));
+blogAdminRouter.put('/dates', superOnly, validate({ body: dateSchema }), asyncHandler(async (req: Request, res: Response) => { const b = req.body as DateInput; sent(res, await svc.setDate(adminOf(req), b.slug, b.publishedAt, req.ip), 'Date changed'); }));
 blogAdminRouter.delete('/posts/:id', superOnly, validate({ params: idParams, body: removeSchema }), asyncHandler(async (req: Request, res: Response) => { sent(res, await svc.removePost(adminOf(req), id(req), (req.body as { reason: string }).reason, req.ip), 'Post deleted'); }));
 
 blogAdminRouter.post('/categories', superOnly, validate({ body: categorySchema }), asyncHandler(async (req: Request, res: Response) => { created(res, await svc.saveCategory(adminOf(req), null, req.body as CategoryInput, req.ip), 'Category added'); }));

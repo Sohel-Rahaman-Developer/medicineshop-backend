@@ -146,6 +146,15 @@ export async function setFeatured(a: AdminActor, id: string, featured: boolean, 
   return adminGet(id, now);
 }
 
+/** Moves a live post and its translations to a day that has passed; the edit time stays, so the sitemap is not told it changed. */
+export async function setDate(a: AdminActor, slug: string, at: Date, ip?: string, now = new Date()) {
+  if (at > now) throw AppError.badRequest('Pick a day that has passed — use Schedule for a later one', { reason: 'FUTURE' });
+  const r = await BlogPostModel.updateMany({ slug, status: 'published', publishedAt: { $lte: now } }, { $set: { publishedAt: at, updatedBy: a.name } }, { timestamps: false });
+  if (!r.matchedCount) throw AppError.notFound('No live post has this web address');
+  await log(a, 'blog_post_dated', 'blog post date', `moved “${slug}” (${String(r.matchedCount)} languages) to ${at.toISOString().slice(0, 10)}`, undefined, undefined, ip);
+  return { slug, posts: r.matchedCount, publishedAt: at };
+}
+
 /** Pictures a post used and no other post uses are removed with it. */
 export async function removePost(a: AdminActor, id: string, reason: string, ip?: string) {
   const p = await BlogPostModel.findByIdAndDelete(oid(id)).lean<Lean>();

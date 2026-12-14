@@ -135,6 +135,17 @@ async function main() {
   const hiList = data<List>(await pub.get('/blog/posts?lang=hi'));
   check('a Hindi list holds Hindi posts, the category in Hindi', hiList.total === 1 && hiList.posts[0]?.category?.name === 'GST और टैक्स');
 
+  section('6b. Move a live post to a day that has passed (every language)');
+  const back = new Date('2026-10-27T04:00:00.000Z');
+  check('a day still to come → 400', (await root.put('/admin/blog/dates', { slug: 'gst-on-medicines', publishedAt: new Date(Date.now() + 86_400_000).toISOString() })).status === 400);
+  check('a viewer cannot change it → 403', (await viewer.put('/admin/blog/dates', { slug: 'gst-on-medicines', publishedAt: back.toISOString() })).status === 403);
+  check('no such live post → 404', (await root.put('/admin/blog/dates', { slug: 'expiry-returns-x', publishedAt: back.toISOString() })).status === 404);
+  const before = await BlogPostModel.findOne({ lang: 'en', slug: 'gst-on-medicines' }).lean();
+  const moved = await root.put('/admin/blog/dates', { slug: 'gst-on-medicines', publishedAt: back.toISOString() });
+  const both = await BlogPostModel.find({ slug: 'gst-on-medicines' }).lean();
+  check('English and Hindi both move; the edit time stays', moved.status === 200 && both.length === 2 && both.every((p) => p.publishedAt?.getTime() === back.getTime()) && both.find((p) => p.lang === 'en')?.updatedAt.getTime() === before?.updatedAt.getTime(), code(moved));
+  check('the list puts it last now', data<List>(await pub.get('/blog/posts?lang=en&page=2')).posts.at(-1)?.slug === 'gst-on-medicines');
+
   section('7. A long Hindi post fits (bigger body than the usual 100 KB)');
   const long = await root.post('/admin/blog/posts', body({ slug: 'long-hindi', lang: 'hi', title: 'मेडिकल स्टोर कैसे खोलें: पूरी गाइड', description: 'ड्रग लाइसेंस, फ़ार्मासिस्ट, दुकान का नाप, GST और पहला स्टॉक — मेडिकल स्टोर खोलने की पूरी गाइड हिंदी में।', content: doc(...Array.from({ length: 60 }, () => para('दवा '.repeat(700)))), coverId: null, coverAlt: '', status: 'draft' }));
   check('a 60-paragraph Hindi post (≈ 500 KB) is saved', long.status === 201, code(long));
@@ -165,7 +176,7 @@ async function main() {
   check('the last post using a picture takes it with it', gone.status === 200 && (await BlogImageModel.exists({ _id: cover.id })) === null && (await pub.raw('GET', `/blog/img/${cover.id}`)).status === 404, code(gone));
   check('the post is off the site', (await pub.get('/blog/posts/en/gst-on-medicines')).status === 404);
   const audit = await AdminAuditModel.find({ action: { $regex: /^blog_/ } }).lean();
-  check('every write is in the admin audit log, with the reason for a delete', audit.some((a) => a.action === 'blog_post_removed' && a.reason === 'Rewriting it from scratch') && audit.some((a) => a.action === 'blog_ads') && audit.some((a) => a.action === 'blog_post_featured'));
+  check('every write is in the admin audit log, with the reason for a delete', audit.some((a) => a.action === 'blog_post_removed' && a.reason === 'Rewriting it from scratch') && audit.some((a) => a.action === 'blog_ads') && audit.some((a) => a.action === 'blog_post_featured') && audit.some((a) => a.action === 'blog_post_dated'));
   const longId = (await BlogPostModel.findOne({ slug: 'long-hindi' }).lean())?._id;
   check('a draft still holds the category → 409', (await root.del(`/admin/blog/categories/${gstId}`, { reason: 'No posts left in it' })).status === 409);
   await root.del(`/admin/blog/posts/${String(longId)}`, { reason: 'Draft no longer needed' });
