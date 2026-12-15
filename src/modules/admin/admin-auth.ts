@@ -4,12 +4,12 @@ import { env } from '../../config/env';
 import { logger } from '../../config/logger';
 import { readCookie } from '../../core/cookies';
 import { AppError } from '../../core/errors';
-import { sendCodeMail } from '../../services/mailer';
 import { adminOtpEmail } from '../../services/email-templates';
 import { signal } from '../../services/monitor';
-import { compareOtp, generateNumericOtp, generateOpaqueToken, hashOtp, sha256 } from '../../utils/crypto';
+import { compareOtp, generateOpaqueToken, hashOtp, sha256 } from '../../utils/crypto';
 import { checkTotp, newTotpSecret, open, otpauthUrl, seal } from '../../utils/totp';
 import { OtpTokenModel } from '../auth/models/otp-token.model';
+import { issueQuietCode } from '../auth/quiet-code';
 import { AdminSessionModel, AdminUserModel, type AdminRole } from './admin.model';
 
 // SECURITY §3: the admin signs in with an email code AND an authenticator code, on its own cookie, for 8 hours at most.
@@ -44,15 +44,7 @@ declare global {
 export async function requestCode(rawEmail: string, ip?: string) {
   const email = rawEmail.toLowerCase().trim();
   const admin = await AdminUserModel.findOne({ email, status: 'active' }).select('_id').lean();
-  if (!admin) {
-    logger.warn({ email }, 'Admin code asked for a non-admin address');
-    return { expiresInMinutes: env.OTP_TTL_MINUTES };
-  }
-  await OtpTokenModel.updateMany({ audience: 'admin', email, consumedAt: null }, { $set: { consumedAt: new Date() } });
-  const otp = env.DEV_STATIC_OTP ?? generateNumericOtp(env.OTP_LENGTH);
-  await OtpTokenModel.create({ email, otpHash: await hashOtp(otp), audience: 'admin', maxAttempts: env.OTP_MAX_ATTEMPTS, expiresAt: new Date(Date.now() + env.OTP_TTL_MINUTES * 60_000), ip });
-  await sendCodeMail({ to: email, ...adminOtpEmail(otp, env.OTP_TTL_MINUTES) });
-  return { expiresInMinutes: env.OTP_TTL_MINUTES };
+  return issueQuietCode({ audience: 'admin', email, member: admin, ip, mail: (otp) => adminOtpEmail(otp, env.OTP_TTL_MINUTES) });
 }
 
 async function newSession(adminUserId: Types.ObjectId, stage: 'pre' | 'full', req: Request, extra: { setupSecretEnc?: string } = {}) {
@@ -70,11 +62,11 @@ export async function verifyCode(req: Request, res: Response, rawEmail: string, 
   if (token.attempts >= token.maxAttempts) throw AppError.unauthenticated('Too many wrong attempts. Please request a new code.');
   if (!(await compareOtp(otp, token.otpHash))) {
     await OtpTokenModel.updateOne({ _id: token._id }, { $inc: { attempts: 1 } });
-    await signal('admin_login_fail');
+    if (!token.decoy) void signal('admin_login_fail');
     throw invalid();
   }
   const consumed = await OtpTokenModel.findOneAndUpdate({ _id: token._id, consumedAt: null }, { $set: { consumedAt: new Date() } });
-  if (!consumed) throw invalid();
+  if (!consumed || consumed.decoy) throw invalid();
   const admin = await AdminUserModel.findOne({ email, status: 'active' });
   if (!admin) throw invalid();
   const setup = !admin.totpEnabledAt;

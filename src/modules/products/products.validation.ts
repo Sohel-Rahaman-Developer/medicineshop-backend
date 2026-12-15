@@ -79,7 +79,7 @@ export const firstStockSchema = z
 export const moreStockSchema = z.array(firstStockSchema.omit({ clientRequestId: true })).max(19, 'At most 20 batches at a time');
 
 export const productBodySchema = z.object({ ...fields, stock: firstStockSchema.optional(), moreStock: moreStockSchema.optional() }).strict();
-export const createProductSchema = productBodySchema.refine((b) => !b.moreStock?.length || b.stock, { message: 'More batches come with the first batch', path: ['moreStock'] });
+export const createProductSchema = productBodySchema.refine((b) => !b.moreStock?.length || b.stock, { error: 'More batches come with the first batch', path: ['moreStock'] });
 export const updateProductSchema = z.object({ ...fields, version: z.number().int().nonnegative() }).strict();
 /** D111: the product's sell price (null = MRP) and, when sent, the lowest price on every batch in stock (null = none). */
 export const pricesSchema = z.object({ sellPrice: paise('Sell price').min(1, 'Sell price must be more than ₹0').nullable(), minPrice: paise('Lowest price').nullable().optional() }).strict();

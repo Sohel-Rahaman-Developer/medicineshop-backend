@@ -100,28 +100,28 @@ const schema = z.object({
 const parsed = schema
   .refine((e) => e.NODE_ENV !== 'production' || e.COOKIE_SECURE, {
     path: ['COOKIE_SECURE'],
-    message: 'must be true in production',
+    error: 'must be true in production',
   })
   .refine((e) => e.CSRF_SECRET !== e.JWT_ACCESS_SECRET, {
     path: ['CSRF_SECRET'],
-    message: 'must differ from JWT_ACCESS_SECRET',
+    error: 'must differ from JWT_ACCESS_SECRET',
   })
-  .refine((e) => e.NODE_ENV !== 'production' || Boolean(e.ADMIN_TOTP_KEY), { message: 'is required in production', path: ['ADMIN_TOTP_KEY'] })
-  .refine((e) => !(e.NODE_ENV === 'production' && e.AI_BASE_URL), { message: 'is for tests only — remove it in production', path: ['AI_BASE_URL'] })
-  .refine((e) => !(e.NODE_ENV === 'production' && e.GEMINI_BASE_URL), { message: 'is for tests only — remove it in production', path: ['GEMINI_BASE_URL'] })
-  .refine((e) => !(e.NODE_ENV === 'production' && e.RAZORPAY_BASE_URL), { message: 'is for tests only — remove it in production', path: ['RAZORPAY_BASE_URL'] })
-  .refine((e) => !(e.NODE_ENV === 'production' && e.NEWS_BASE_URL), { message: 'is for tests only — remove it in production', path: ['NEWS_BASE_URL'] })
-  .refine((e) => !(e.NODE_ENV === 'production' && e.PAYMENTS_MODE === 'test'), { message: 'PAYMENTS_MODE=test is refused in production', path: ['PAYMENTS_MODE'] })
-  .refine((e) => e.PAYMENTS_MODE !== 'razorpay' || Boolean(e.RAZORPAY_KEY_ID && e.RAZORPAY_KEY_SECRET && e.RAZORPAY_WEBHOOK_SECRET), { message: 'needs RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET and RAZORPAY_WEBHOOK_SECRET', path: ['PAYMENTS_MODE'] })
+  .refine((e) => e.NODE_ENV !== 'production' || Boolean(e.ADMIN_TOTP_KEY), { error: 'is required in production', path: ['ADMIN_TOTP_KEY'] })
+  .refine((e) => !(e.NODE_ENV === 'production' && e.AI_BASE_URL), { error: 'is for tests only — remove it in production', path: ['AI_BASE_URL'] })
+  .refine((e) => !(e.NODE_ENV === 'production' && e.GEMINI_BASE_URL), { error: 'is for tests only — remove it in production', path: ['GEMINI_BASE_URL'] })
+  .refine((e) => !(e.NODE_ENV === 'production' && e.RAZORPAY_BASE_URL), { error: 'is for tests only — remove it in production', path: ['RAZORPAY_BASE_URL'] })
+  .refine((e) => !(e.NODE_ENV === 'production' && e.NEWS_BASE_URL), { error: 'is for tests only — remove it in production', path: ['NEWS_BASE_URL'] })
+  .refine((e) => !(e.NODE_ENV === 'production' && e.PAYMENTS_MODE === 'test'), { error: 'PAYMENTS_MODE=test is refused in production', path: ['PAYMENTS_MODE'] })
+  .refine((e) => e.PAYMENTS_MODE !== 'razorpay' || Boolean(e.RAZORPAY_KEY_ID && e.RAZORPAY_KEY_SECRET && e.RAZORPAY_WEBHOOK_SECRET), { error: 'needs RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET and RAZORPAY_WEBHOOK_SECRET', path: ['PAYMENTS_MODE'] })
   // Live keys take real money, so real tax invoices; test keys (rzp_test_) may run in production as a rehearsal.
-  .refine((e) => e.NODE_ENV !== 'production' || e.PAYMENTS_MODE !== 'razorpay' || !e.RAZORPAY_KEY_ID?.startsWith('rzp_live_') || Boolean(e.BILLING_GSTIN && e.BILLING_ADDRESS), { message: 'live Razorpay keys need BILLING_GSTIN and BILLING_ADDRESS for tax invoices', path: ['PAYMENTS_MODE'] })
+  .refine((e) => e.NODE_ENV !== 'production' || e.PAYMENTS_MODE !== 'razorpay' || !e.RAZORPAY_KEY_ID?.startsWith('rzp_live_') || Boolean(e.BILLING_GSTIN && e.BILLING_ADDRESS), { error: 'live Razorpay keys need BILLING_GSTIN and BILLING_ADDRESS for tax invoices', path: ['PAYMENTS_MODE'] })
   .refine((e) => !e.DEV_STATIC_OTP || e.NODE_ENV === 'development', {
     path: ['DEV_STATIC_OTP'],
-    message: 'is allowed only with NODE_ENV=development — remove it',
+    error: 'is allowed only with NODE_ENV=development — remove it',
   })
   .refine((e) => !e.DEV_STATIC_OTP || (/^\d+$/.test(e.DEV_STATIC_OTP) && e.DEV_STATIC_OTP.length === e.OTP_LENGTH), {
     path: ['DEV_STATIC_OTP'],
-    message: 'must be OTP_LENGTH digits',
+    error: 'must be OTP_LENGTH digits',
   })
   .safeParse(process.env);
 

@@ -10,7 +10,7 @@ export const day = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01]
 const sitting = z
   .object({ day: z.number().int().min(0).max(6), start: clock, end: clock, max: z.number('Patients must be a number').int().min(1, 'At least 1 patient').max(200, 'At most 200 patients') })
   .strict()
-  .refine((s) => s.end > s.start, { message: 'Ends before it starts', path: ['end'] });
+  .refine((s) => s.end > s.start, { error: 'Ends before it starts', path: ['end'] });
 
 export const chamberSchema = z
   .object({
@@ -21,8 +21,8 @@ export const chamberSchema = z
     sittings: z.array(sitting).max(21, 'At most 21 sittings a week'),
   })
   .strict()
-  .refine((c) => c.commission.mode !== 'pct' || c.commission.value <= 100, { message: 'At most 100%', path: ['commission', 'value'] })
-  .refine((c) => c.commission.mode !== 'flat' || c.commission.value <= c.fee, { message: 'More than the fee', path: ['commission', 'value'] })
+  .refine((c) => c.commission.mode !== 'pct' || c.commission.value <= 100, { error: 'At most 100%', path: ['commission', 'value'] })
+  .refine((c) => c.commission.mode !== 'flat' || c.commission.value <= c.fee, { error: 'More than the fee', path: ['commission', 'value'] })
   .superRefine((c, ctx) => {
     c.sittings.forEach((s, i) => {
       if (c.sittings.some((o, j) => j !== i && o.day === s.day && o.start < s.end && s.start < o.end)) ctx.addIssue({ code: 'custom', message: 'Two sittings overlap on this day', path: ['sittings', i, 'start'] });
@@ -58,7 +58,7 @@ export const sittingOffSchema = z.object({ doctorId: objectId, day, start: clock
 export const payoutSchema = z
   .object({ clientRequestId, doctorId: objectId, amount: paise('Amount').min(100, 'At least ₹1'), mode: z.enum(PAYOUT_MODES, 'Choose cash, UPI or bank'), fromDrawer: z.boolean().default(false), note: text('Note', 200).default('') })
   .strict()
-  .refine((p) => p.mode === 'CASH' || !p.fromDrawer, { message: 'Only cash comes from the drawer', path: ['fromDrawer'] });
+  .refine((p) => p.mode === 'CASH' || !p.fromDrawer, { error: 'Only cash comes from the drawer', path: ['fromDrawer'] });
 
 export const dayQuery = z.object({ day: day.optional() }).strict();
 export const slotsQuery = z.object({ doctorId: objectId, from: day.optional(), days: z.coerce.number().int().min(1).max(31).default(14) }).strict();

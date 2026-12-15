@@ -34,7 +34,7 @@ export const purchaseLineObject = z
     mrpChoice: z.enum(['merge', 'separate']).optional(),
   })
   .strict();
-export const purchaseLineSchema = purchaseLineObject.refine((v) => !v.mfg || !v.expiry || v.mfg <= v.expiry, { message: 'Made after it expires?', path: ['mfg'] });
+export const purchaseLineSchema = purchaseLineObject.refine((v) => !v.mfg || !v.expiry || v.mfg <= v.expiry, { error: 'Made after it expires?', path: ['mfg'] });
 
 export const purchaseSchema = z
   .object({
@@ -60,8 +60,8 @@ export const purchaseSchema = z
     grandTotal: z.number().optional(),
   })
   .strict()
-  .refine((v) => v.invoiceDate.getTime() <= Date.now() + 24 * 60 * 60 * 1000, { message: 'Invoice date is in the future', path: ['invoiceDate'] })
-  .refine((v) => !v.dueDate || v.dueDate >= v.invoiceDate, { message: 'Due date is before the invoice date', path: ['dueDate'] });
+  .refine((v) => v.invoiceDate.getTime() <= Date.now() + 24 * 60 * 60 * 1000, { error: 'Invoice date is in the future', path: ['invoiceDate'] })
+  .refine((v) => !v.dueDate || v.dueDate >= v.invoiceDate, { error: 'Due date is before the invoice date', path: ['dueDate'] });
 
 export const purchaseListSchema = z
   .object({

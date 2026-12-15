@@ -13,7 +13,7 @@ const itemSchema = z
     qty: z.number('Quantity must be a number').int('Quantity must be a whole number').min(1, 'Quantity must be at least 1').max(10_000, 'Quantity is too large'),
   })
   .strict()
-  .refine((v) => v.productId || v.name.length >= 2, { message: 'Choose a product or type its name', path: ['name'] });
+  .refine((v) => v.productId || v.name.length >= 2, { error: 'Choose a product or type its name', path: ['name'] });
 
 export const orderSchema = z
   .object({
@@ -28,7 +28,7 @@ export const orderSchema = z
     demandIds: z.array(objectId).max(30).default([]),
   })
   .strict()
-  .refine((v) => !v.advance || v.advanceMode, { message: 'How was the advance paid?', path: ['advanceMode'] });
+  .refine((v) => !v.advance || v.advanceMode, { error: 'How was the advance paid?', path: ['advanceMode'] });
 
 export const orderListSchema = z
   .object({
@@ -50,7 +50,7 @@ export const cancelOrderSchema = z
     keepReason: text('Reason', 200).optional(),
   })
   .strict()
-  .refine((v) => !(v.refundMode && v.keepReason), { message: 'Either give the advance back or keep it', path: ['keepReason'] });
+  .refine((v) => !(v.refundMode && v.keepReason), { error: 'Either give the advance back or keep it', path: ['keepReason'] });
 
 export type OrderInput = z.infer<typeof orderSchema>;
 export type OrderListQuery = z.infer<typeof orderListSchema>;

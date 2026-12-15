@@ -2,14 +2,13 @@ import bcrypt from 'bcryptjs';
 import type { CookieOptions, Request, RequestHandler, Response } from 'express';
 import type { Types } from 'mongoose';
 import { env } from '../../config/env';
-import { logger } from '../../config/logger';
 import { readCookie } from '../../core/cookies';
 import { AppError } from '../../core/errors';
 import { fieldOtpEmail } from '../../services/email-templates';
 import type { Lang } from '../../core/lang';
-import { sendCodeMail } from '../../services/mailer';
-import { compareOtp, generateNumericOtp, generateOpaqueToken, hashOtp, sha256 } from '../../utils/crypto';
+import { compareOtp, generateOpaqueToken, sha256 } from '../../utils/crypto';
 import { OtpTokenModel } from '../auth/models/otp-token.model';
+import { issueQuietCode } from '../auth/quiet-code';
 import { FieldSessionModel, FieldStaffModel } from './field.model';
 
 // D100: field staff sign in with a password or an email code — their choice, no authenticator — and stay signed in
@@ -45,15 +44,7 @@ const wrong = () => AppError.unauthenticated('Email or password is wrong — or 
 export async function requestCode(rawEmail: string, ip?: string, lang: Lang = 'en') {
   const email = rawEmail.toLowerCase().trim();
   const staff = await FieldStaffModel.findOne({ email, status: 'active' }).select('_id').lean();
-  if (!staff) {
-    logger.warn({ email }, 'Field code asked for a non-staff address');
-    return { expiresInMinutes: env.OTP_TTL_MINUTES };
-  }
-  await OtpTokenModel.updateMany({ audience: 'field', email, consumedAt: null }, { $set: { consumedAt: new Date() } });
-  const otp = env.DEV_STATIC_OTP ?? generateNumericOtp(env.OTP_LENGTH);
-  await OtpTokenModel.create({ email, otpHash: await hashOtp(otp), audience: 'field', maxAttempts: env.OTP_MAX_ATTEMPTS, expiresAt: new Date(Date.now() + env.OTP_TTL_MINUTES * 60_000), ip });
-  await sendCodeMail({ to: email, ...fieldOtpEmail(otp, env.OTP_TTL_MINUTES, lang) });
-  return { expiresInMinutes: env.OTP_TTL_MINUTES };
+  return issueQuietCode({ audience: 'field', email, member: staff, ip, mail: (otp) => fieldOtpEmail(otp, env.OTP_TTL_MINUTES, lang) });
 }
 
 async function startSession(req: Request, res: Response, staffId: Types.ObjectId, method: 'password' | 'otp') {
@@ -75,7 +66,7 @@ export async function verifyCode(req: Request, res: Response, rawEmail: string, 
     throw invalid();
   }
   const consumed = await OtpTokenModel.findOneAndUpdate({ _id: token._id, consumedAt: null }, { $set: { consumedAt: new Date() } });
-  if (!consumed) throw invalid();
+  if (!consumed || consumed.decoy) throw invalid();
   const staff = await FieldStaffModel.findOne({ email, status: 'active' }).select('_id').lean();
   if (!staff) throw invalid();
   return startSession(req, res, staff._id, 'otp');

@@ -203,8 +203,8 @@ const importLineSchema = purchaseLineObject
     billName: z.string().trim().max(120).default(''),
     billPack: z.string().trim().max(40).default(''),
   })
-  .refine((v) => Boolean(v.productId) !== Boolean(v.newProduct), { message: 'Pick a product or add it as new', path: ['productId'] })
-  .refine((v) => !v.mfg || !v.expiry || v.mfg <= v.expiry, { message: 'Made after it expires?', path: ['mfg'] });
+  .refine((v) => Boolean(v.productId) !== Boolean(v.newProduct), { error: 'Pick a product or add it as new', path: ['productId'] })
+  .refine((v) => !v.mfg || !v.expiry || v.mfg <= v.expiry, { error: 'Made after it expires?', path: ['mfg'] });
 
 export const billImportSchema = z
   .object({
@@ -223,8 +223,8 @@ export const billImportSchema = z
     source: z.enum(['chat']).optional(),
   })
   .strict()
-  .refine((v) => Boolean(v.supplierId) !== Boolean(v.market), { message: 'Choose the supplier', path: ['supplierId'] })
-  .refine((v) => v.invoiceDate.getTime() <= Date.now() + 24 * 60 * 60 * 1000, { message: 'Invoice date is in the future', path: ['invoiceDate'] });
+  .refine((v) => Boolean(v.supplierId) !== Boolean(v.market), { error: 'Choose the supplier', path: ['supplierId'] })
+  .refine((v) => v.invoiceDate.getTime() <= Date.now() + 24 * 60 * 60 * 1000, { error: 'Invoice date is in the future', path: ['invoiceDate'] });
 export type BillImportInput = z.infer<typeof billImportSchema>;
 
 /** Confirm & Save: new products, then the purchase as if typed by hand, then the names to remember — all or nothing. */
@@ -283,7 +283,7 @@ export const billReadSchema = z
     rows: z.array(z.array(z.string().max(200)).max(40)).max(400, 'At most 400 rows').optional(),
   })
   .strict()
-  .refine((v) => Boolean(v.data) !== Boolean(v.rows), { message: 'Send the file or its rows', path: ['data'] });
+  .refine((v) => Boolean(v.data) !== Boolean(v.rows), { error: 'Send the file or its rows', path: ['data'] });
 export type BillReadInput = z.infer<typeof billReadSchema>;
 
 /** Upload → the bill's lines, each with what saving it would do. Lines the reader can't use are listed, not dropped silently. */

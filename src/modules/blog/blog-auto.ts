@@ -42,7 +42,7 @@ export const autoSchema = z
     reason: z.string().trim().min(5, 'Say why (5 letters at least)').max(300),
   })
   .strict()
-  .refine((a) => a.autoPublishAt >= a.autoAt, { message: 'Publish at or after the writing time', path: ['autoPublishAt'] });
+  .refine((a) => a.autoPublishAt >= a.autoAt, { error: 'Publish at or after the writing time', path: ['autoPublishAt'] });
 export type AutoInput = z.infer<typeof autoSchema>;
 
 const section = z.object({ heading: z.string(), paragraphs: z.array(z.string()), points: z.array(z.string()) });

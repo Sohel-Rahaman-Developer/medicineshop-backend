@@ -24,7 +24,7 @@ export const postSchema = z
     publishedAt: z.coerce.date().nullable().default(null),
   })
   .strict()
-  .refine((p) => !p.coverId || p.coverAlt.length >= 5, { message: 'Say what the cover picture shows (5 letters or more)', path: ['coverAlt'] });
+  .refine((p) => !p.coverId || p.coverAlt.length >= 5, { error: 'Say what the cover picture shows (5 letters or more)', path: ['coverAlt'] });
 export type PostInput = z.infer<typeof postSchema>;
 
 /** A live post (every language of it) moved to another day that has passed. */
@@ -40,7 +40,7 @@ export const adsSchema = z
     reason,
   })
   .strict()
-  .refine((a) => !a.adsOn || a.adClient !== '', { message: 'Put the publisher id first', path: ['adClient'] });
+  .refine((a) => !a.adsOn || a.adClient !== '', { error: 'Put the publisher id first', path: ['adClient'] });
 export type AdsInput = z.infer<typeof adsSchema>;
 
 export const listQuery = z.object({ lang: z.enum(BLOG_LANGS).default('en'), page: z.coerce.number().int().min(1).max(500).default(1), tag: z.string().trim().toLowerCase().max(30).optional(), category: slug.optional() }).strict();

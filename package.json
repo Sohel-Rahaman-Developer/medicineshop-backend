@@ -1,11 +1,11 @@
 {
   "name": "medicineshop-backend",
-  "version": "1.76.0",
+  "version": "1.76.1",
   "description": "Medicine Shop POS & Stock Management — API",
   "main": "dist/server.js",
   "scripts": {
     "dev": "tsx watch src/server.ts",
-    "build": "tsc -p tsconfig.json",
+    "build": "npm audit && tsc -p tsconfig.json",
     "start": "node dist/server.js",
     "typecheck": "tsc -p tsconfig.check.json",
     "lint": "eslint . && tsx scripts/check-words.ts",

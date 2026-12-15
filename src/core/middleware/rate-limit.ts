@@ -89,7 +89,7 @@ const codeLimited = (req: Request) => {
 /** `key` and `store` keep each sign-in's counters apart; the shop and partner ones stay as they always were. */
 function codeLimiters(key: string, store: string) {
   return {
-    // Per email; a code the mail server refused (503) does not use up the person's tries.
+    // Per email; while the mail server refuses codes (503, or mailDown on the admin and partner pages) tries are not used up.
     byEmail: rateLimit({
       ...shared,
       windowMs: WINDOW,
@@ -98,7 +98,7 @@ function codeLimiters(key: string, store: string) {
       // No email at all? Do not spend a bucket on it — validation will 422 anyway.
       skip: (req) => !emailOf(req),
       skipFailedRequests: true,
-      requestWasSuccessful: (_req, res) => res.statusCode !== 503,
+      requestWasSuccessful: (_req, res) => res.statusCode !== 503 && res.locals.mailDown !== true,
       handler: (req, _res, next) => {
         const min = codeLimited(req);
         next(AppError.rateLimited(`Too many codes asked for this email. Try again in ${String(min)} min.`));

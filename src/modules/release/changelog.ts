@@ -12,6 +12,19 @@ export interface ReleaseNote {
 
 export const CHANGELOG: ReleaseNote[] = [
   {
+    version: '1.76.1',
+    date: '2026-12-15',
+    title: 'Sign-in no longer hints who is on the team',
+    shop: [],
+    admin: [
+      'Sign-in says “If this email is on the team, a code is on its way” instead of “We sent a code”. No code in a minute? The page reminds you to check the email you typed.',
+      'An email that is not on the team now gets the same answer, in the same time and with the same errors, as one that is. No email goes out and no code opens the console — as before. Partner sign-in by email code works the same way.',
+      'When our email server is refusing codes, the sign-in page says so.',
+      'Partner sign-in: “Different email” goes back to fix a typing mistake.',
+    ],
+    api: ['POST /admin/auth/code and /field/auth/code answer before the email goes out, with mailDown: true while the mail server is refusing (was a 503 for members only).', 'Every build and every deploy runs npm audit first and stops on any known vulnerability; the database library (mongoose 9.13) and the lint tools are updated, 0 left.'],
+  },
+  {
     version: '1.76.0',
     date: '2026-12-15',
     title: 'Long lists scroll fast, long bills save fast',

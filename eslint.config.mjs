@@ -19,6 +19,8 @@ export default tseslint.config(
       '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_' }],
       '@typescript-eslint/restrict-template-expressions': ['error', { allowNumber: true }],
       'no-console': ['error', { allow: ['error'] }],
+      // Mongoose types `{ type: String }` and Date as its own classes, so this rule flags every schema and every date filter.
+      '@typescript-eslint/no-unsafe-class-instance-assignment': 'off',
       // Generic object keys are validated by zod before use; this rule flags every indexed access.
       'security/detect-object-injection': 'off',
     },

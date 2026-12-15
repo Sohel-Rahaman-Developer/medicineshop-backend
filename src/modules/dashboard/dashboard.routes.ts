@@ -12,8 +12,8 @@ import * as svc from './dashboard.service';
 const rangeSchema = z
   .object({ from: istDay, to: istDay })
   .strict()
-  .refine((v) => v.from <= v.to, { message: 'From is after To', path: ['from'] })
-  .refine((v) => v.to.getTime() - v.from.getTime() <= 400 * 24 * 60 * 60 * 1000, { message: 'At most about a year at a time', path: ['to'] });
+  .refine((v) => v.from <= v.to, { error: 'From is after To', path: ['from'] })
+  .refine((v) => v.to.getTime() - v.from.getTime() <= 400 * 24 * 60 * 60 * 1000, { error: 'At most about a year at a time', path: ['to'] });
 
 const userOf = (req: Request) => {
   if (!req.auth) throw AppError.unauthenticated();

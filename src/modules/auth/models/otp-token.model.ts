@@ -8,6 +8,9 @@ const otpTokenSchema = new Schema(
     /** Shop app and admin app codes never mix (PLAN §21.2). */
     audience: { type: String, enum: ['shop', 'admin', 'field'], default: 'shop', required: true },
 
+    /** Asked for by someone with no access: nothing was emailed and it signs nobody in. */
+    decoy: { type: Boolean },
+
     attempts: { type: Number, default: 0 },
     maxAttempts: { type: Number, default: 5 },
 

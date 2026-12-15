@@ -23,8 +23,8 @@ import { objectId } from '../../core/zod';
 const rangeSchema = z
   .object({ from: istDay, to: istDay })
   .strict()
-  .refine((v) => v.from <= v.to, { message: 'From is after To', path: ['from'] })
-  .refine((v) => v.to.getTime() - v.from.getTime() <= 400 * 24 * 60 * 60 * 1000, { message: 'At most about a year at a time', path: ['to'] });
+  .refine((v) => v.from <= v.to, { error: 'From is after To', path: ['from'] })
+  .refine((v) => v.to.getTime() - v.from.getTime() <= 400 * 24 * 60 * 60 * 1000, { error: 'At most about a year at a time', path: ['to'] });
 const month = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Use a month like 2026-10');
 const monthSchema = z.object({ month }).strict();
 const scope = z.enum(['shop', 'gstin']).optional();
@@ -177,13 +177,13 @@ const csv = (allowed?: readonly string[]) =>
     .max(600)
     .optional()
     .transform((v) => (v ? [...new Set(v.split(',').map((s) => s.trim()).filter(Boolean))].slice(0, 30) : []))
-    .refine((xs) => !allowed || xs.every((x) => allowed.includes(x)), { message: 'Unknown value' });
+    .refine((xs) => !allowed || xs.every((x) => allowed.includes(x)), { error: 'Unknown value' });
 const words = z.string().trim().max(60).optional();
 const rupeesPaise = z.coerce.number().int().min(0).max(1_000_000_000).optional();
 const registerQuery = z
   .object({ from: istDay.optional(), to: istDay.optional(), schedule: csv(SCHEDULE_TYPES), category: csv(), pay: csv(SALE_PAY_MODES), q: words, party: words, supplier: z.union([objectId, z.literal('opening')]).optional(), doctor: words, staff: objectId.optional(), view: z.enum(ALL_VIEWS).optional(), min: rupeesPaise, max: rupeesPaise, expiry: z.enum(['all', 'expired', 'soon']).optional(), format: z.enum(['xlsx', 'pdf']).optional() })
   .strict()
-  .refine((v) => v.min === undefined || v.max === undefined || v.min <= v.max, { message: 'From is more than To', path: ['min'] });
+  .refine((v) => v.min === undefined || v.max === undefined || v.min <= v.max, { error: 'From is more than To', path: ['min'] });
 const kindParams = z.object({ kind: z.enum(KINDS) }).strict();
 const KIND_WORD: Record<Kind, string> = { sales: 'Sales', stock: 'Stock', purchases: 'Purchases' };
 const VIEW_LABEL: Record<View, string> = { category: 'Category', medicine: 'Medicine', doctor: 'Doctor', customer: 'Customer', day: 'Day', schedule: 'Schedule', supplier: 'Supplier' };
@@ -286,7 +286,7 @@ reportsRouter.get(
 const analyticsQuery = z
   .object({ tab: z.enum(['sales', 'stock', 'customers', 'suppliers']), from: istDay, to: istDay })
   .strict()
-  .refine((v) => v.from <= v.to && v.to.getTime() - v.from.getTime() <= 400 * 24 * 60 * 60 * 1000, { message: 'Choose a range of at most about a year', path: ['to'] });
+  .refine((v) => v.from <= v.to && v.to.getTime() - v.from.getTime() <= 400 * 24 * 60 * 60 * 1000, { error: 'Choose a range of at most about a year', path: ['to'] });
 
 // S60 analytics: one tab at a time, every chart on the topbar range.
 reportsRouter.get(

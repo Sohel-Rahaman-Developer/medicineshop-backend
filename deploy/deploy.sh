@@ -42,6 +42,12 @@ node -e 'const [a,b]=process.versions.node.split(".").map(Number);process.exit(a
 test -f "$ROOT/backend/.env" || { echo "Missing $ROOT/backend/.env — copy deploy/env.production.example and fill it"; exit 1; }
 grep -q "^PORT=$API_PORT$" "$ROOT/backend/.env" || { echo "backend/.env must say PORT=$API_PORT"; exit 1; }
 
+# Before anything changes: one known vulnerability in any app stops the deploy, and the live version keeps running.
+step "Vulnerability check (npm audit)"
+for app in backend frontend admin; do
+  (cd "$ROOT/$app" && npm audit) || { echo "$app: npm audit did not pass — nothing was changed on live"; exit 1; }
+done
+
 step "Backend (API) — install + build"
 cd "$ROOT/backend"
 npm ci --no-fund --loglevel=error

@@ -60,7 +60,7 @@ export const bonusSchema = z
     date: istDay.optional(),
   })
   .strict()
-  .refine((v) => !v.paidNow || (v.paymentMode && v.date), { message: 'Say how and when it was paid', path: ['paymentMode'] });
+  .refine((v) => !v.paidNow || (v.paymentMode && v.date), { error: 'Say how and when it was paid', path: ['paymentMode'] });
 export type BonusInput = z.infer<typeof bonusSchema>;
 
 export const paySchema = z

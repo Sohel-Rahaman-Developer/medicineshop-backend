@@ -73,9 +73,9 @@ export const addUdhaarSchema = z
     note: text('Note', 120).default(''),
   })
   .strict()
-  .refine((v) => Boolean(v.customerId) !== Boolean(v.customer), { message: 'Pick a customer or type a new one', path: ['customerId'] })
-  .refine((v) => v.amount > 0 || v.creditLimit !== undefined, { message: 'Type the old udhaar or an udhaar limit', path: ['amount'] })
-  .refine((v) => !v.since || v.since.getTime() <= Date.now(), { message: 'That day has not come yet', path: ['since'] });
+  .refine((v) => Boolean(v.customerId) !== Boolean(v.customer), { error: 'Pick a customer or type a new one', path: ['customerId'] })
+  .refine((v) => v.amount > 0 || v.creditLimit !== undefined, { error: 'Type the old udhaar or an udhaar limit', path: ['amount'] })
+  .refine((v) => !v.since || v.since.getTime() <= Date.now(), { error: 'That day has not come yet', path: ['since'] });
 export type AddUdhaarInput = z.infer<typeof addUdhaarSchema>;
 
 export const correctOldSchema = z.object({ amount: paise('Amount').min(1, 'Amount must be more than 0'), reason: text('Reason', 200).min(3, 'Say why (3 letters at least)') }).strict();

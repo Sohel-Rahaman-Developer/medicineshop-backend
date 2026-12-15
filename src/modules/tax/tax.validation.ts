@@ -15,5 +15,5 @@ export const taxSettingsSchema = z
     showHsnOnBill: z.boolean(),
   })
   .strict()
-  .refine((v) => v.rates.some((r) => r.rate === v.defaultGstRate), { message: 'The default must be one of the rates', path: ['defaultGstRate'] });
+  .refine((v) => v.rates.some((r) => r.rate === v.defaultGstRate), { error: 'The default must be one of the rates', path: ['defaultGstRate'] });
 export type TaxSettingsInput = z.infer<typeof taxSettingsSchema>;

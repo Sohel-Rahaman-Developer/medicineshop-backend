@@ -369,6 +369,8 @@ async function main() {
   const f0 = await fails();
   await h.seedOtp('vee@medshop.test', '135790', 'admin');
   await h.client({ origin: 'http://localhost:3001' }).post('/admin/auth/verify', { email: 'vee@medshop.test', otp: '000000' });
+  // Counted after the answer, so the answer's time does not tell a member from a stranger.
+  for (let i = 0; i < 50 && (await fails()) === f0; i++) await new Promise((r) => { setTimeout(r, 40); });
   check('a wrong admin email code is counted', (await fails()) === f0 + 1, `${String(f0)} → ${String(await fails())}`);
   // Three days ahead at hh:20, so nothing real falls in the 15-minute window.
   const T = new Date(Math.ceil((Date.now() + 3 * DAY) / 3_600_000) * 3_600_000 + 20 * 60_000);

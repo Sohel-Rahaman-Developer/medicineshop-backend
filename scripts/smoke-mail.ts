@@ -7,7 +7,7 @@ const err = (r: Res) => `${String(r.status)} ${r.json.error?.code ?? ''} ${r.jso
 
 /** Just enough SMTP for nodemailer: `refuse` answers every login with 535, like a changed or blocked mailbox. */
 function fakeSmtp() {
-  const state = { refuse: false, logins: 0, delivered: 0 };
+  const state = { refuse: false, slowMs: 0, logins: 0, delivered: 0 };
   const server = createServer((sock: Socket) => {
     let data = false;
     let buf = '';
@@ -34,7 +34,7 @@ function fakeSmtp() {
         } else if (verb === 'MAIL' || verb === 'RCPT' || verb === 'RSET' || verb === 'NOOP') sock.write('250 ok\r\n');
         else if (verb === 'DATA') {
           data = true;
-          sock.write('354 go on\r\n');
+          setTimeout(() => sock.write('354 go on\r\n'), state.slowMs);
         } else if (verb === 'QUIT') sock.end('221 bye\r\n');
         else sock.write('502 not here\r\n');
       }
@@ -57,11 +57,13 @@ async function main() {
   const { verifyMailer, CODE_MAIL_DOWN } = await import('../src/services/mailer.js');
   const { health } = await import('../src/modules/admin/admin.service.js');
   const { AdminUserModel } = await import('../src/modules/admin/admin.model.js');
+  const { FieldStaffModel } = await import('../src/modules/field/field.model.js');
   const { RateHitModel } = await import('../src/core/rate-store.js');
   const signals = async (kind: string) => (await SignalModel.aggregate<{ n: number }>([{ $match: { kind } }, { $group: { _id: null, n: { $sum: '$n' } } }]))[0]?.n ?? 0;
   const mailOf = async () => (await h.client().get('/health')).json.data as { mail?: string } | undefined;
   await AdminUserModel.create({ email: 'root@mail.test', name: 'Root', role: 'super' });
   const web = h.client();
+  const until = async (ok: () => Promise<boolean>, times = 100) => { for (let i = 0; i < times && !(await ok()); i++) await new Promise((r) => { setTimeout(r, 40); }); };
 
   section('1. Mail server takes our login');
   const ok = await web.post('/auth/otp/request', { email: 'asha@mail.test' });
@@ -79,9 +81,12 @@ async function main() {
   web.lang = undefined;
   const admin = h.client({ origin: 'http://localhost:3001' });
   const adminDown = await admin.post('/admin/auth/code', { email: 'root@mail.test' });
-  check('admin sign-in → the same 503 and message', adminDown.status === 503 && adminDown.json.error?.message === CODE_MAIL_DOWN, err(adminDown));
+  const down2 = (r: Res) => (r.json.data as { mailDown?: boolean } | undefined)?.mailDown;
+  check('admin sign-in → 200 that says our mail is down, so the page can warn', adminDown.status === 200 && down2(adminDown) === true, err(adminDown));
+  const adminNobody = await h.client({ origin: 'http://localhost:3001' }).post('/admin/auth/code', { email: 'nobody@mail.test' });
   const field = await h.client().post('/field/auth/code', { email: 'nobody@mail.test' });
-  check('a partner address nobody owns → still the same 200 (no email tried, nothing leaks)', field.status === 200, err(field));
+  check('an address with no access gets word for word the same, admin and partner', JSON.stringify(adminNobody.json) === JSON.stringify(adminDown.json) && field.status === 200 && down2(field) === true, JSON.stringify([adminDown.json, adminNobody.json]));
+  await until(async () => (await signals('code_mail_fail')) >= 3);
   check('every refused code counts as a "code_mail_fail" signal (3)', (await signals('code_mail_fail')) === 3, String(await signals('code_mail_fail')));
   await EmailJobModel.deleteMany({ kind: 'monitor_alert' });
   const fired = await checkAlerts(new Date());
@@ -90,7 +95,7 @@ async function main() {
   check('/health says "mail":"failing" — an outside uptime check sees it even though our mailbox cannot send the alert', (await mailOf())?.mail === 'failing', JSON.stringify(await mailOf()));
   const adm = await health();
   check('admin Messaging & health: mail server failing, with the 535 reason', adm.mail.server.state === 'failing' && /535/.test(adm.mail.server.lastError), JSON.stringify(adm.mail.server));
-  check('the server error the person saw is counted too', (await signals('server_error')) >= 3, String(await signals('server_error')));
+  check('the server error the person saw is counted too', (await signals('server_error')) >= 2, String(await signals('server_error')));
 
   section('3. Refused codes do not use up the email’s tries');
   for (let i = 0; i < 2; i++) await web.post('/auth/otp/request', { email: 'asha@mail.test' });
@@ -154,6 +159,32 @@ async function main() {
   for (let i = 0; i < 13; i++) ip.push((await web.post('/auth/otp/request', { email: `ip${String(i)}@mail.test` })).status);
   check('12 per network (set for this test), refused ones included — the 13th is 429', ip.slice(0, 12).every((s) => s === 503) && ip[12] === 429, ip.join(','));
   smtp.state.refuse = false;
+
+  section('7. A stranger cannot tell who is on the team: same answer, same time, same errors');
+  await RateHitModel.deleteMany({});
+  await FieldStaffModel.create({ email: 'partner@mail.test', name: 'Partner', status: 'active', code: 'PART30', trialDays: 30, createdBy: 'Root' });
+  smtp.state.slowMs = 4000;
+  for (const [who, path, member, stranger, audience] of [['admin', '/admin', 'root@mail.test', 'stranger@mail.test', 'admin'], ['partner', '/field', 'partner@mail.test', 'stranger@mail.test', 'field']] as const) {
+    const sentBefore = smtp.state.delivered;
+    const ask = async (email: string) => { const at = Date.now(); const r = await admin.post(`${path}/auth/code`, { email }); return { r, ms: Date.now() - at }; };
+    await ask(stranger);
+    const a = await ask(member);
+    const b = await ask(stranger);
+    check(`${who}: the mail server takes 4 s, yet both answer at once`, a.r.status === 200 && b.r.status === 200 && a.ms < 2000 && b.ms < 2000, `member ${String(a.ms)} ms, stranger ${String(b.ms)} ms`);
+    check(`${who}: the two answers are word for word the same`, JSON.stringify(a.r.json) === JSON.stringify(b.r.json), JSON.stringify([a.r.json, b.r.json]));
+    await until(async () => Promise.resolve(smtp.state.delivered > sentBefore), 250);
+    check(`${who}: one email went out — the member's`, smtp.state.delivered === sentBefore + 1, String(smtp.state.delivered - sentBefore));
+    const tries = async (email: string) => { const out: string[] = []; for (let i = 0; i < 7; i++) out.push(err(await admin.post(`${path}/auth/verify`, { email, otp: '000000' }))); return out.join('|'); };
+    const m = await tries(member);
+    const s = await tries(stranger);
+    check(`${who}: 7 wrong codes give the same errors for both, the lock included`, m === s && /Too many wrong attempts/.test(m), `${m}\n${s}`);
+    // Even the decoy's own code opens nothing.
+    const { OtpTokenModel } = await import('../src/modules/auth/models/otp-token.model.js');
+    const { hashOtp } = await import('../src/utils/crypto.js');
+    await OtpTokenModel.updateMany({ audience, email: stranger, consumedAt: null }, { $set: { otpHash: await hashOtp('135790'), attempts: 0 } });
+    check(`${who}: a stranger's right code still signs nobody in → 401`, (await admin.post(`${path}/auth/verify`, { email: stranger, otp: '135790' })).status === 401);
+  }
+  smtp.state.slowMs = 0;
 
   await h.close();
   await new Promise<void>((resolve) => smtp.server.close(() => { resolve(); }));

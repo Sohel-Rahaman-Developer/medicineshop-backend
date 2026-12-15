@@ -18,7 +18,7 @@ export const demandSchema = z
     note: z.string().trim().max(120).default(''),
   })
   .strict()
-  .refine((v) => v.productId || v.name.length >= 2, { message: 'Type the medicine name', path: ['name'] });
+  .refine((v) => v.productId || v.name.length >= 2, { error: 'Type the medicine name', path: ['name'] });
 export const linkSchema = z.object({ ids: z.array(objectId).min(1).max(100), productId: objectId }).strict();
 export type DemandInput = z.infer<typeof demandSchema>;
 

@@ -43,7 +43,7 @@ export const closeSchema = z
     opening: paise('Opening cash').optional(),
   })
   .strict()
-  .refine((v) => v.takenOut <= v.counted, { message: 'More than what is in the drawer', path: ['takenOut'] });
+  .refine((v) => v.takenOut <= v.counted, { error: 'More than what is in the drawer', path: ['takenOut'] });
 export type CloseInput = z.infer<typeof closeSchema>;
 
 const sumOf = <T>(rows: readonly T[], f: (r: T) => number) => rows.reduce((s, r) => s + f(r), 0);

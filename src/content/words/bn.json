@@ -461,7 +461,7 @@
   "Invoice date is in the future": "Invoice-এর তারিখ ভবিষ্যতের",
   "Invoice number is required": "Invoice number দরকার",
   "At most 300 lines in one purchase": "এক কেনায় বড়জোর 300টা লাইন",
-  "Line {i}: {message}": "লাইন {i}: {message}",
+  "Line {at}: {message}": "লাইন {at}: {message}",
   "Send the file or its rows": "ফাইল বা তার row গুলো পাঠান",
   "That file is too large — at most about 800 KB": "ফাইলটা খুব বড় — বড়জোর প্রায় 800 KB",
   "At most 400 rows": "বড়জোর 400টা row",

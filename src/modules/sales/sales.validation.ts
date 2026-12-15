@@ -21,7 +21,7 @@ const dose = z
     days: z.number('Days must be a number').int('Days must be a whole number').min(1, 'Days are 1 to 365').max(365, 'Days are 1 to 365').nullable().optional(),
   })
   .strict()
-  .refine((d) => !(d.freq && d.pattern), { message: 'Choose how often or a 1-0-1 pattern, not both', path: ['pattern'] });
+  .refine((d) => !(d.freq && d.pattern), { error: 'Choose how often or a 1-0-1 pattern, not both', path: ['pattern'] });
 const doseLang = z.enum(DOSE_LANGS, 'Choose the bill language');
 
 const itemFields = z
@@ -37,7 +37,7 @@ const itemFields = z
     dose: dose.optional(),
   })
   .strict();
-const itemSchema = itemFields.refine((v) => v.price === undefined || v.price === null || !v.discount, { message: 'A typed price already includes the discount', path: ['discount'] });
+const itemSchema = itemFields.refine((v) => v.price === undefined || v.price === null || !v.discount, { error: 'A typed price already includes the discount', path: ['discount'] });
 
 const text = (label: string, max: number) => z.string().trim().max(max, `${label} is at most ${String(max)} characters`);
 
