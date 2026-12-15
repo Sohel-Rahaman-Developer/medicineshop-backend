@@ -142,7 +142,9 @@ const atIst = (day: string, hhmm: string) => new Date(`${day}T${hhmm}:00+05:30`)
 
 export async function autoSettings() {
   const s = await BlogSettingModel.findById('blog').lean();
-  return { autoOn: s?.autoOn ?? false, autoAt: s?.autoAt ?? '07:30', autoPublishAt: s?.autoPublishAt ?? '09:00', autoBudgetUsd: s?.autoBudgetUsd ?? 5, autoTopics: s?.autoTopics.length ? s.autoTopics : DEFAULT_TOPICS, autoBy: s?.autoBy ?? null, autoUpdatedAt: s?.autoUpdatedAt ?? null };
+  // A row saved for ads before D126 has none of the auto fields: lean() fills no defaults.
+  const topics: string[] | undefined = s?.autoTopics;
+  return { autoOn: s?.autoOn ?? false, autoAt: s?.autoAt ?? '07:30', autoPublishAt: s?.autoPublishAt ?? '09:00', autoBudgetUsd: s?.autoBudgetUsd ?? 5, autoTopics: topics?.length ? topics : DEFAULT_TOPICS, autoBy: s?.autoBy ?? null, autoUpdatedAt: s?.autoUpdatedAt ?? null };
 }
 
 /** This IST month's cost of the daily post, in paise. */

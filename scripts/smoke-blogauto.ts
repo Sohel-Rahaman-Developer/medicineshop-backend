@@ -52,7 +52,7 @@ async function main() {
   const h = await startHarness();
   const sharp = (await import('sharp')).default;
   const { AdminUserModel, AdminAuditModel } = await import('../src/modules/admin/admin.model.js');
-  const { BlogPostModel, BlogImageModel, BlogAutoRunModel, BlogCategoryModel } = await import('../src/modules/blog/blog.model.js');
+  const { BlogPostModel, BlogImageModel, BlogAutoRunModel, BlogCategoryModel, BlogSettingModel } = await import('../src/modules/blog/blog.model.js');
   const { EmailJobModel } = await import('../src/services/mail-queue.js');
   const { SignalModel } = await import('../src/services/monitor.js');
   const auto = await import('../src/modules/blog/blog-auto.js');
@@ -79,6 +79,11 @@ async function main() {
   const parsed = parseFeed(rss([{ title: 'Price cut &amp; &quot;new&quot; list &#8377;10', source: 'The Hindu', url: 'https://news.example/a', at: t0 }, { title: 'No link', source: 'X', url: 'javascript:alert(1)', at: t0 }]), 'NPPA');
   check('a headline loses its " - Publisher" tail; entities decode; a link that is not https is dropped', parsed.length === 1 && parsed[0]?.title === 'Price cut & "new" list ₹10' && parsed[0].source === 'The Hindu', JSON.stringify(parsed));
   check('the slug: small letters and dashes, 8 words at most, the day at its end', auto.slugOf('NPPA cuts prices of 35 medicines!', '2026-12-14') === 'nppa-cuts-prices-of-35-medicines-2026-12-14' && auto.slugOf('!!', '2026-12-14') === 'medical-store-news-2026-12-14');
+
+  section('1b. A settings row saved before the daily post existed (ads only)');
+  await BlogSettingModel.collection.insertOne({ _id: 'blog' as never, adsOn: true, adClient: 'ca-pub-1234567890123456', slotList: '', slotArticle: '' });
+  check('the card opens: off, with the usual times and topics', (await viewer.get('/admin/blog/auto')).status === 200);
+  check('the scheduler’s minute passes quietly', (await auto.autoTick('12:00', morning('2027-01-01')).catch(() => 'broke')) === false);
 
   section('2. Settings: every admin reads, the super admin changes, with a reason');
   const first = data<{ autoOn: boolean; autoAt: string; autoPublishAt: string; autoBudgetUsd: number; autoTopics: string[]; ready: boolean; model: string }>(await viewer.get('/admin/blog/auto'));

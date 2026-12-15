@@ -12,6 +12,17 @@ export interface ReleaseNote {
 
 export const CHANGELOG: ReleaseNote[] = [
   {
+    version: '1.75.4',
+    date: '2026-12-15',
+    title: 'The daily news post card opens, and its alert emails stop',
+    shop: [],
+    admin: [
+      'Blog → Daily news post opens again. The ads settings saved before 14 Dec had no news topics, and reading them failed: the card stayed on “Loading…”, and the server’s check failed every minute and sent “Scheduled jobs that failed” emails.',
+      'When that card cannot load, it now says why and offers Try again.',
+    ],
+    api: ['GET /admin/blog/auto answers with the default topics when the settings row has none.'],
+  },
+  {
     version: '1.75.3',
     date: '2026-12-14',
     title: 'Move live blog posts to an earlier day',
