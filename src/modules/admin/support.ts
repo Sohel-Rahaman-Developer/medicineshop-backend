@@ -1,4 +1,5 @@
 import { Schema, Types, model } from 'mongoose';
+import { afterCursor, page, sortOf } from '../../core/cursor';
 import { AppError } from '../../core/errors';
 import { contextFor } from '../../core/middleware/tenant';
 import type { TenantContext } from '../../core/middleware/tenant';
@@ -34,6 +35,7 @@ const supportSchema = new Schema(
   { timestamps: true, versionKey: false },
 );
 supportSchema.index({ shopId: 1, status: 1, createdAt: -1 });
+supportSchema.index({ createdAt: -1, _id: -1 });
 supportSchema.plugin(tenantScoped);
 export const SupportAccessModel = model('SupportAccess', supportSchema);
 
@@ -57,10 +59,12 @@ export async function request(a: AdminActor, shopId: string, hours: number, reas
   return shape(d.toObject(), shop.name);
 }
 
-export async function forAdmin(now = new Date()) {
-  const rows = await SupportAccessModel.find({}).setOptions(ALL).sort({ createdAt: -1 }).limit(100).lean<Doc[]>();
+export async function forAdmin(q: { cursor?: string; limit: number }, now = new Date()) {
+  const sort = { field: 'createdAt', dir: -1 as const };
+  const found = await SupportAccessModel.find(afterCursor(q.cursor, sort)).setOptions(ALL).sort(sortOf(sort)).limit(q.limit + 1).lean<Doc[]>();
+  const { items: rows, meta } = page(found, q.limit, (r) => r.createdAt ?? now);
   const names = new Map((await ShopModel.find({ _id: { $in: rows.map((r) => r.shopId) } }).select('name').lean()).map((s) => [String(s._id), s.name]));
-  return rows.map((r) => ({ ...shape(r, names.get(String(r.shopId)) ?? ''), status: live(r, now) }));
+  return { items: rows.map((r) => ({ ...shape(r, names.get(String(r.shopId)) ?? ''), status: live(r, now) })), meta };
 }
 
 export async function forShop(t: TenantContext) {

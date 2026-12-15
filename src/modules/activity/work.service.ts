@@ -1,9 +1,9 @@
-import { Types } from 'mongoose';
+import { Types, type PipelineStage } from 'mongoose';
 import { istDayStart, istIsoDay } from '../../utils/date';
 import { CustomerModel } from '../customers/customer.model';
 import { ProductModel } from '../products/product.model';
 import { PurchaseModel } from '../purchases/purchase.model';
-import { SaleModel } from '../sales/sale.model';
+import { BILLS_BY_DAY, SaleModel } from '../sales/sale.model';
 import { ShopModel } from '../shops/shop.model';
 
 const DAY = 86_400_000;
@@ -58,15 +58,29 @@ export function streakOf(billDays: Iterable<string>, today: string): { now: numb
 /** Bills and products only change while someone uses the shop: refresh those used lately, and any never done. */
 export async function refreshUsage(now = new Date()): Promise<number> {
   const since = new Date(now.getTime() - 20 * 60_000);
-  const shops = await ShopModel.find({ $or: [{ usageAt: { $exists: false } }, { lastActiveAt: { $gte: since } }] }).select('_id').limit(500).lean();
-  for (const s of shops) {
-    const [bill, product] = await Promise.all([
-      SaleModel.findOne({ shopId: s._id, status: { $ne: 'cancelled' } }).sort({ billDate: -1, _id: -1 }).select('billDate').lean(),
-      ProductModel.findOne({ shopId: s._id }).sort({ createdAt: -1 }).select('createdAt').lean<{ createdAt?: Date }>(),
-    ]);
-    await ShopModel.updateOne({ _id: s._id }, { $set: { lastBillAt: bill?.billDate ?? null, lastProductAt: product?.createdAt ?? null, usageAt: now } }, { timestamps: false });
-  }
+  const shops = await ShopModel.aggregate<{ _id: Types.ObjectId; bill: { billDate: Date }[]; product: { createdAt?: Date }[] }>([
+    { $match: { $or: [{ usageAt: { $exists: false } }, { lastActiveAt: { $gte: since } }] } },
+    { $limit: 500 },
+    { $project: { _id: 1 } },
+    { $lookup: { from: SaleModel.collection.name, localField: '_id', foreignField: 'shopId', as: 'bill', pipeline: [{ $match: { status: { $ne: 'cancelled' } } }, { $sort: { billDate: -1, _id: -1 } }, { $limit: 1 }, { $project: { billDate: 1 } }] } },
+    { $lookup: { from: ProductModel.collection.name, localField: '_id', foreignField: 'shopId', as: 'product', pipeline: [{ $sort: { createdAt: -1 } }, { $limit: 1 }, { $project: { createdAt: 1 } }] } },
+  ]);
+  if (!shops.length) return 0;
+  await ShopModel.bulkWrite(
+    shops.map((s) => ({ updateOne: { filter: { _id: s._id }, update: { $set: { lastBillAt: s.bill[0]?.billDate ?? null, lastProductAt: s.product[0]?.createdAt ?? null, usageAt: now } }, timestamps: false } })),
+    { ordered: false },
+  );
   return shops.length;
+}
+
+/** Read from the index alone. Just after a release the index may still be building: then without it. */
+async function billsByDay<T>(stages: PipelineStage[]): Promise<T[]> {
+  try {
+    return await SaleModel.aggregate<T>(stages).hint(BILLS_BY_DAY);
+  } catch (err) {
+    if (!(err instanceof Error && /hint/i.test(err.message))) throw err;
+    return SaleModel.aggregate<T>(stages);
+  }
 }
 
 /** Counts and dates only — never a bill's money, a product's name or a customer (SECURITY §3, Terms §9). */
@@ -78,7 +92,7 @@ export async function shopWork(shopId: Types.ObjectId, now = new Date()) {
     ProductModel.countDocuments({ shopId, isActive: true }),
     ProductModel.countDocuments({ shopId, createdAt: { $gte: d30 } }),
     ProductModel.findOne({ shopId }).sort({ createdAt: -1 }).select('createdAt').lean<{ createdAt?: Date }>(),
-    SaleModel.aggregate<{ _id: string; n: number }>([
+    billsByDay<{ _id: string; n: number }>([
       { $match: { shopId, billDate: { $gte: first }, ...live } },
       { $group: { _id: { $dateToString: { format: '%Y-%m-%d', date: '$billDate', timezone: 'Asia/Kolkata' } }, n: { $sum: 1 } } },
     ]),
@@ -110,14 +124,15 @@ export async function shopWork(shopId: Types.ObjectId, now = new Date()) {
 export async function listCounts(ids: Types.ObjectId[], now = new Date()) {
   if (!ids.length) return new Map<string, { products: number; bills7: number; inRow: number }>();
   const d7 = new Date(now.getTime() - 7 * DAY);
-  const [p, b, days] = await Promise.all([
+  const [p, b] = await Promise.all([
     ProductModel.aggregate<{ _id: Types.ObjectId; n: number }>([{ $match: { shopId: { $in: ids }, isActive: true } }, { $group: { _id: '$shopId', n: { $sum: 1 } } }]),
-    SaleModel.aggregate<{ _id: Types.ObjectId; n: number }>([{ $match: { shopId: { $in: ids }, billDate: { $gte: d7 }, status: { $ne: 'cancelled' } } }, { $group: { _id: '$shopId', n: { $sum: 1 } } }]),
-    SaleModel.aggregate<{ _id: Types.ObjectId; days: string[] }>([
+    billsByDay<{ _id: Types.ObjectId; n: number; days: string[] }>([
       { $match: { shopId: { $in: ids }, billDate: { $gte: istDayStart(new Date(now.getTime() - (STREAK_DAYS - 1) * DAY)) }, status: { $ne: 'cancelled' } } },
-      { $group: { _id: '$shopId', days: { $addToSet: { $dateToString: { format: '%Y-%m-%d', date: '$billDate', timezone: 'Asia/Kolkata' } } } } },
+      { $group: { _id: { s: '$shopId', d: { $dateToString: { format: '%Y-%m-%d', date: '$billDate', timezone: 'Asia/Kolkata' } } }, n: { $sum: { $cond: [{ $gte: ['$billDate', d7] }, 1, 0] } } } },
+      { $group: { _id: '$_id.s', n: { $sum: '$n' }, days: { $push: '$_id.d' } } },
     ]),
   ]);
+  const bills = new Map(b.map((x) => [String(x._id), x]));
   const today = istIsoDay(now);
-  return new Map(ids.map((id) => [String(id), { products: p.find((x) => x._id.equals(id))?.n ?? 0, bills7: b.find((x) => x._id.equals(id))?.n ?? 0, inRow: streakOf(days.find((x) => x._id.equals(id))?.days ?? [], today).now }]));
+  return new Map(ids.map((id) => [String(id), { products: p.find((x) => x._id.equals(id))?.n ?? 0, bills7: bills.get(String(id))?.n ?? 0, inRow: streakOf(bills.get(String(id))?.days ?? [], today).now }]));
 }

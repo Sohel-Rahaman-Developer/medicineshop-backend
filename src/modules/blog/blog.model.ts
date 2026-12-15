@@ -35,6 +35,9 @@ const postSchema = new Schema(
 );
 postSchema.index({ lang: 1, slug: 1 }, { unique: true });
 postSchema.index({ status: 1, lang: 1, publishedAt: -1 });
+postSchema.index({ updatedAt: -1, _id: -1 });
+postSchema.index({ categoryId: 1 });
+postSchema.index({ featured: 1, lang: 1, publishedAt: -1 });
 postSchema.index({ 'source.url': 1 }, { sparse: true });
 
 export type BlogPost = InferSchemaType<typeof postSchema> & { _id: Types.ObjectId; createdAt: Date; updatedAt: Date };

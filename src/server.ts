@@ -2,6 +2,7 @@ import { createApp } from './app';
 import { connectDb, disconnectDb } from './config/db';
 import { env, isProd } from './config/env';
 import { logger } from './config/logger';
+import { dropOldIndexes } from './config/old-indexes';
 import { startScheduler, stopScheduler } from './modules/notifications/jobs';
 import { backfillFreeForLife } from './modules/webaddress/free-for-life';
 import { bringAttendanceForward, bringOwnersForward } from './modules/roles/roles.service';
@@ -20,6 +21,7 @@ async function main() {
   const ready = () => {
     logger.info(`🚀 API ready → http://localhost:${env.PORT}${env.API_PREFIX}  [${env.NODE_ENV}]`);
     startScheduler();
+    void dropOldIndexes().then((n) => { if (n) logger.info(`Indexes: ${String(n)} old ones dropped`); }, (err: unknown) => { logger.error({ err }, 'Old indexes were not dropped'); });
     // PM2 (wait_ready) moves traffic to this worker only now, so a reload never drops a request.
     process.send?.('ready');
     if (env.DEV_STATIC_OTP) logger.warn(`DEV_STATIC_OTP is on — every login code is ${env.DEV_STATIC_OTP} (development only)`);

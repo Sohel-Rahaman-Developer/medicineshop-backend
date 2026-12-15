@@ -43,3 +43,11 @@ export const istDay = z
     if (new Date(at.getTime() + 5.5 * 60 * 60 * 1000).getUTCDate() !== d) ctx.addIssue({ code: 'custom', message: 'Use a valid date' });
     return at;
   });
+
+/** "id,id,id" in a query: one call for the whole list, not one per item. */
+export const idList = (max: number) =>
+  z
+    .string()
+    .max(25 * max)
+    .transform((v) => v.split(',').filter(Boolean))
+    .pipe(z.array(objectId).min(1).max(max));

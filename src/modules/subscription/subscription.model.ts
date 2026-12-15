@@ -45,6 +45,18 @@ export function statusAt(sub: { status: SubscriptionStatus; planCode: string; en
   if (now < sub.endDate) return sub.planCode === 'trial' ? 'trial' : 'active';
   return now.getTime() < sub.endDate.getTime() + graceDays * DAY ? 'grace' : 'expired';
 }
+/** The same rules as a filter, for lists and counts. */
+export function statusFilter(status: SubscriptionStatus, now: Date): Record<string, unknown> {
+  const graceFrom = new Date(now.getTime() - graceDays * DAY);
+  const real = { planCode: { $ne: 'demo' }, status: { $ne: 'cancelled' } };
+  switch (status) {
+    case 'cancelled': return { planCode: { $ne: 'demo' }, status };
+    case 'trial': return { planCode: 'trial', status: { $ne: 'cancelled' }, endDate: { $gt: now } };
+    case 'active': return { $or: [{ planCode: 'demo' }, { planCode: { $nin: ['demo', 'trial'] }, status: { $ne: 'cancelled' }, endDate: { $gt: now } }] };
+    case 'grace': return { ...real, endDate: { $lte: now, $gt: graceFrom } };
+    case 'expired': return { ...real, endDate: { $lte: graceFrom } };
+  }
+}
 export const graceEndOf = (endDate: Date) => new Date(endDate.getTime() + graceDays * DAY);
 
 interface Kept { features: string[]; until: Date }

@@ -107,10 +107,10 @@ async function main() {
   check('a rejected photo leaves the product as it was', data<Product>(await owner.get(`/products/${dolo}`)).version === p1.version);
 
   section('4. Opening stock — PLAN §9 worked example');
-  const opening = (over: Record<string, unknown>) => ({ clientRequestId: randomUUID(), productId: dolo, batchNumber: 'DL2401', expiry: '2026-12', quantity: 330, mrp: 3000, purchaseRate: 1909, rack: '', ...over });
+  const opening = (over: Record<string, unknown>) => ({ clientRequestId: randomUUID(), productId: dolo, batchNumber: 'DL2401', expiry: '2028-12', quantity: 330, mrp: 3000, purchaseRate: 1909, rack: '', ...over });
   const o1 = await owner.post('/stock/opening', opening({}));
   check('DL2401: 22 STRIP at ₹30 → 201 new', o1.status === 201 && data<{ how: string }>(o1).how === 'new', code(o1));
-  const o2body = opening({ batchNumber: 'DL2409', expiry: '2027-08', quantity: 450, mrp: 3350, purchaseRate: 2340 });
+  const o2body = opening({ batchNumber: 'DL2409', expiry: '2029-08', quantity: 450, mrp: 3350, purchaseRate: 2340 });
   const o2 = await owner.post('/stock/opening', o2body);
   check('DL2409: 30 STRIP at ₹33.50 → 201 new', o2.status === 201, code(o2));
   const o2again = await owner.post('/stock/opening', o2body);
@@ -124,9 +124,9 @@ async function main() {
   check('landing cost per tablet = ₹19.09 / 15 rounded', batches[0]?.costPerBaseUnit === 127, String(batches[0]?.costPerBaseUnit));
   check('batch took the product’s default rack', batches[0]?.rack === 'A-2-1');
 
-  const merge = await owner.post('/stock/opening', opening({ batchNumber: 'dl2409', expiry: '2027-08', quantity: 15, mrp: 3350, purchaseRate: 2340 }));
+  const merge = await owner.post('/stock/opening', opening({ batchNumber: 'dl2409', expiry: '2029-08', quantity: 15, mrp: 3350, purchaseRate: 2340 }));
   check('same batch + expiry + MRP (any case) → merged into DL2409', merge.status === 201 && data<{ how: string; batchNumber: string }>(merge).how === 'merged' && data<{ batchNumber: string }>(merge).batchNumber === 'DL2409', code(merge));
-  const mrpBody = opening({ batchNumber: 'DL2409', expiry: '2027-08', quantity: 15, mrp: 3500, purchaseRate: 2340 });
+  const mrpBody = opening({ batchNumber: 'DL2409', expiry: '2029-08', quantity: 15, mrp: 3500, purchaseRate: 2340 });
   const mrpDiff = await owner.post('/stock/opening', mrpBody);
   const details = (mrpDiff.json.error as { details?: { reason?: string } } | undefined)?.details;
   check('same batch, other MRP → 409 MRP_DIFFERS', mrpDiff.status === 409 && details?.reason === 'MRP_DIFFERS', code(mrpDiff));
@@ -142,7 +142,7 @@ async function main() {
   check('MRP in rupees with decimals → 422 (paise only)', (await v({ mrp: 30.5 })) === 422);
   check('MRP 0 → 422', (await v({ mrp: 0 })) === 422);
   check('month 13 → 422', (await v({ expiry: '2026-13' })) === 422);
-  check('made after expiry → 422', (await v({ mfg: '2027-01' })) === 422);
+  check('made after expiry → 422', (await v({ mfg: '2029-01' })) === 422);
   check('quantity as a string → 422', (await v({ quantity: '10' })) === 422);
   check('purchase rate above the MRP → 422 (a typo)', (await v({ mrp: 3000, purchaseRate: 30000 })) === 422);
 
@@ -231,7 +231,7 @@ async function main() {
   const p4 = data<Product>(await owner.get(`/products/${dolo}`));
   check('blocked stock leaves sellable', p4.stock.blocked === 322 && p4.stock.sellable === (p3?.stock.sellable ?? 0) - 322, JSON.stringify(p4.stock));
   batches = data<Batch[]>(await owner.get(`/products/${dolo}/batches`));
-  check('“sells next” moves to the next Dec 2026 batch (RACE1), not the blocked one', batches.find((b) => b.sellsNext)?.batchNumber === 'RACE1', batches.find((b) => b.sellsNext)?.batchNumber);
+  check('“sells next” moves to the next batch to expire (RACE1), not the blocked one', batches.find((b) => b.sellsNext)?.batchNumber === 'RACE1', batches.find((b) => b.sellsNext)?.batchNumber);
   await owner.post(`/stock/batches/${dl2401?.id ?? ''}/unblock`, {});
   check('unblock → sellable again', data<Product>(await owner.get(`/products/${dolo}`)).stock.blocked === 0);
 
@@ -244,8 +244,9 @@ async function main() {
   const thisMonth = new Date(Date.now() + 5.5 * 3_600_000).toISOString().slice(0, 7);
   await owner.post('/stock/opening', { clientRequestId: randomUUID(), productId: syrup, batchNumber: 'BD9001', expiry: thisMonth, quantity: 4, mrp: 14300, purchaseRate: 10100, rack: '' });
   const ex = data<{ summary: { bucket: string; count: number; value?: number }[]; items: { batchNumber: string; daysLeft: number }[] }>(await owner.get('/stock/expiry?bucket=expired'));
+  const d30 = data<{ items: { batchNumber: string }[] }>(await owner.get('/stock/expiry?bucket=d30'));
   check('expired batch shows in the Expired tab', ex.items.some((i) => i.batchNumber === 'BD8812'));
-  check('this month’s batch is in 0–30 days', ex.summary.find((s) => s.bucket === 'd30')?.count === 1);
+  check('this month’s batch is in 0–30 days', ex.summary.find((s) => s.bucket === 'd30')?.count === 1 && d30.items.map((i) => i.batchNumber).join() === 'BD9001');
   const sy = data<Product>(await owner.get(`/products/${syrup}`));
   check('syrup: 4 sellable, 9 expired → low', sy.stock.sellable === 4 && sy.stock.expired === 9 && sy.stock.status === 'low', JSON.stringify(sy.stock));
   // Month end passes: the batch expires; the stored rollup must not keep calling it sellable.
@@ -349,7 +350,7 @@ async function main() {
 
   section('16. Excel import');
   const rows = [
-    { name: 'Dolo 650 Tablet', batch: 'DL2501', expiry: '03/28', quantity: '10', mrp: '30.00', rate: '21.00', rack: 'A-2-9' },
+    { name: 'Dolo 650 Tablet', batch: 'DL2501', expiry: '03/30', quantity: '10', mrp: '30.00', rate: '21.00', rack: 'A-2-9' },
     { name: 'Azithral 500', company: 'Alembic', saleUnit: 'STRIP', baseUnit: 'TABLET', pack: '5', category: 'Tablet', gst: '12', batch: 'AZ77', expiry: '2028-01', quantity: '20', mrp: '119.50', rate: '80' },
     { name: 'Cotton roll', batch: 'CR1', expiry: '12/2029', quantity: '7', mrp: '45', rate: '30' },
     { name: 'Bad row', batch: '', expiry: '13/26', quantity: '-1', mrp: 'abc', rate: '1' },
@@ -403,9 +404,9 @@ async function main() {
   const kinds = [
     { name: 'Pantocid 40 Tablet', saleUnit: 'STRIP', baseUnit: 'TABLET', pack: '15', purchaseUnit: 'BOX', purchasePack: '10', category: 'Tablet', schedule: 'H', rack: 'A-1-3' },
     { name: 'Omron BP Monitor', saleUnit: 'PIECE', baseUnit: 'PIECE', pack: '1', category: 'Device', schedule: 'NON_DRUG', gst: '18', hasExpiry: 'No', quantity: '2', mrp: '2450', rate: '1800', minPrice: '2200' },
-    { name: 'Dairy Milk Silk', saleUnit: 'BAR', baseUnit: 'BAR', pack: '1', category: 'Chocolate & snacks', schedule: 'NON_DRUG', gst: '5', expiry: '04/27', quantity: '12', mrp: '80', rate: '68' },
-    { name: 'Coca-Cola 300 ml', saleUnit: 'CAN', baseUnit: 'CAN', pack: '1', purchaseUnit: 'CASE', purchasePack: '24', category: 'Drinks', schedule: 'NON_DRUG', gst: '40', expiry: '01/27', quantity: '24', mrp: '40', rate: '30' },
-    { name: 'Huminsulin R', saleUnit: 'VIAL', baseUnit: 'VIAL', pack: '1', category: 'Injection', schedule: 'H', storage: 'Cold', batch: 'HR22', expiry: '05/27', quantity: '4', mrp: '158', rate: '120' },
+    { name: 'Dairy Milk Silk', saleUnit: 'BAR', baseUnit: 'BAR', pack: '1', category: 'Chocolate & snacks', schedule: 'NON_DRUG', gst: '5', expiry: '04/30', quantity: '12', mrp: '80', rate: '68' },
+    { name: 'Coca-Cola 300 ml', saleUnit: 'CAN', baseUnit: 'CAN', pack: '1', purchaseUnit: 'CASE', purchasePack: '24', category: 'Drinks', schedule: 'NON_DRUG', gst: '40', expiry: '01/30', quantity: '24', mrp: '40', rate: '30' },
+    { name: 'Huminsulin R', saleUnit: 'VIAL', baseUnit: 'VIAL', pack: '1', category: 'Injection', schedule: 'H', storage: 'Cold', batch: 'HR22', expiry: '05/30', quantity: '4', mrp: '158', rate: '120' },
   ];
   const kd = await owner.post('/products/import', { clientRequestId: randomUUID(), dryRun: true, rows: kinds });
   const kdr = data<{ rows: { quantity: string; batch: string; errors: string[] }[]; summary: { errors: number; newProducts: number } }>(kd);
@@ -422,7 +423,7 @@ async function main() {
   check('insulin goes in cold storage', (await ProductModel.findOne({ shopId: shop1, nameLower: 'huminsulin r' }).lean())?.storageType === 'COLD');
   const again = await owner.post('/products/import', { clientRequestId: randomUUID(), dryRun: true, rows: [{ name: 'Pantocid 40 Tablet' }] });
   check('an existing product with nothing new on the row → skipped with a note, not an error (an exported list sent back)', data<{ summary: { errors: number }; rows: { warnings: string[] }[] }>(again).summary.errors === 0 && data<{ rows: { warnings: string[] }[] }>(again).rows[0]?.warnings[0]?.startsWith('Already in your products and nothing new') === true);
-  const medNoBatch = await owner.post('/products/import', { clientRequestId: randomUUID(), dryRun: true, rows: [{ name: 'Pantocid 40 Tablet', expiry: '03/28', quantity: '2', mrp: '150', rate: '100' }] });
+  const medNoBatch = await owner.post('/products/import', { clientRequestId: randomUUID(), dryRun: true, rows: [{ name: 'Pantocid 40 Tablet', expiry: '03/30', quantity: '2', mrp: '150', rate: '100' }] });
   check('a medicine without a batch number → row error', data<{ rows: { errors: string[] }[] }>(medNoBatch).rows[0]?.errors.some((e) => e.includes('Batch number is missing')) === true);
   const badExp = await owner.post('/products/import', { clientRequestId: randomUUID(), dryRun: true, rows: [{ name: 'Thing X', hasExpiry: 'maybe' }] });
   check('Has expiry must be Yes or No', data<{ rows: { errors: string[] }[] }>(badExp).rows[0]?.errors.includes('Has expiry is Yes or No') === true);

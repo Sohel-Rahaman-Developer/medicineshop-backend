@@ -7,17 +7,17 @@ import type { TenantContext } from '../../core/middleware/tenant';
 import { clientRequestId } from '../../core/zod';
 import { istYmd, monthEndIST } from '../../utils/date';
 import { ALL_UNITS, UNITS, UNIT_TYPES, salePack as packOf, toUnits, unitsProblem, type UnitType, type Units, type UnitsInput } from '../../utils/units';
-import { audit } from '../audit/audit.model';
+import { audit, auditMany } from '../audit/audit.model';
 import { CategoryModel, categoryKey } from '../categories/category.model';
 import { ShopModel } from '../shops/shop.model';
 import { lotOf } from '../stock/stock.domain';
-import { receiveOpening } from '../stock/stock.service';
+import { openingOf, receiveBatches } from '../stock/stock.service';
 import { refreshRollups } from '../stock/stock.ledger';
 import type { Actor } from '../user/actor';
 import { ProductModel, SCHEDULE_TYPES } from './product.model';
 import { inr } from '../../utils/money';
 import { ratesOf } from '../tax/tax.service';
-import { saltKeyOf, searchKeyOf, sellChange } from './products.service';
+import { duplicateOf, saltKeyOf, searchKeyOf, sellChange } from './products.service';
 
 const cell = z.union([z.string().max(200), z.number()]).optional().transform((v) => (v === undefined ? '' : String(v).trim().replace(/\s+/g, ' ')));
 
@@ -256,42 +256,47 @@ export async function importRows(t: TenantContext, actor: Actor, input: ImportIn
   const { result } = await once(t.shopId, 'import', input.clientRequestId, async (session) => {
     const rows = await plan(t, input.rows, session);
     const now = new Date();
-    const created = new Map<string, Types.ObjectId>();
-    const touched = new Set<string>();
-    let merged = 0;
-    let priced = 0;
-    for (const [i, r] of rows.entries()) {
-      setProgress(tracking, i, total);
-      const key = r.name.toLowerCase();
-      let productId = r.productId ?? created.get(key);
-      if (!productId && r.draft) {
-        const [p] = await ProductModel.create([{ shopId: t.shopId, ...r.draft, createdBy: new Types.ObjectId(actor.id), createdByName: actor.name }], { session }).catch((err: unknown) => {
-          if ((err as { code?: number }).code === 11000) throw AppError.validation(`Row ${String(r.row)}: another product already has this name or barcode`);
+    // New products first: one for every row that names it.
+    const fresh = [...new Map(rows.flatMap((r) => (!r.productId && r.draft ? [[r.name.toLowerCase(), r] as const] : [])).reverse()).values()].reverse();
+    const made = fresh.length
+      ? await ProductModel.insertMany(fresh.map((r) => ({ shopId: t.shopId, ...r.draft, createdBy: new Types.ObjectId(actor.id), createdByName: actor.name })), { session }).catch((err: unknown) => {
+          const dup = duplicateOf(err);
+          if (dup) throw AppError.validation(`Row ${String(fresh[dup.index]?.row ?? 1)}: another product already has this name or barcode`);
           throw err;
-        });
-        if (!p) throw AppError.internal();
-        productId = p._id;
-        created.set(key, productId);
-      }
-      if (!productId) throw AppError.internal();
-      if (r.productId && r.sellPrice) {
-        const was = await ProductModel.findOne({ shopId: t.shopId, _id: productId }).select('name sellPrice').session(session).lean();
-        const change = was ? sellChange(was.sellPrice, r.sellPrice) : null;
-        if (was && change) {
-          await ProductModel.updateOne({ shopId: t.shopId, _id: productId }, { $set: { sellPrice: r.sellPrice, sellPriceAt: now }, $inc: { version: 1 } }, { session });
-          await audit({ shopId: t.shopId, userId: actor.id, userName: actor.name, action: 'update', module: 'products', entityId: String(productId), entityName: was.name, text: `${actor.name} changed ${was.name}: ${change} (Excel import)`, ip }, session);
-          priced++;
-        }
-      }
-      if (!r.stock) continue;
-      const p = await ProductModel.findOne({ shopId: t.shopId, _id: productId }).select('name units storageType defaultRack').session(session).lean();
+        })
+      : [];
+    const created = new Map(fresh.map((r, i) => [r.name.toLowerCase(), made[i]?._id]));
+    setProgress(tracking, Math.ceil(rows.length / 3), total);
+
+    const idOf = (r: (typeof rows)[number]) => {
+      const id = r.productId ?? created.get(r.name.toLowerCase());
+      if (!id) throw AppError.internal();
+      return id;
+    };
+    const products = new Map((await ProductModel.find({ shopId: t.shopId, _id: { $in: rows.map(idOf) } }).select('name sellPrice units storageType defaultRack').session(session).lean()).map((p) => [String(p._id), p]));
+    const productOf = (r: (typeof rows)[number]) => {
+      const p = products.get(String(idOf(r)));
       if (!p) throw AppError.internal();
-      const out = await receiveOpening(t.shopId, p, { ...r.stock, mrpChoice: 'separate' }, actor, session, now);
-      if (out.how === 'merged') merged++;
-      touched.add(String(productId));
+      return p;
+    };
+
+    const changes = rows.flatMap((r) => {
+      if (!r.productId || !r.sellPrice) return [];
+      const p = productOf(r);
+      const change = sellChange(p.sellPrice, r.sellPrice);
+      if (!change) return [];
+      p.sellPrice = r.sellPrice;
+      return [{ p, sellPrice: r.sellPrice, change }];
+    });
+    const priced = changes.length;
+    if (priced) {
+      await ProductModel.bulkWrite(changes.map(({ p, sellPrice }) => ({ updateOne: { filter: { shopId: t.shopId, _id: p._id }, update: { $set: { sellPrice, sellPriceAt: now }, $inc: { version: 1 } } } })), { session });
+      await auditMany(changes.map(({ p, change }) => ({ shopId: t.shopId, userId: actor.id, userName: actor.name, action: 'update' as const, module: 'products', entityId: String(p._id), entityName: p.name, text: `${actor.name} changed ${p.name}: ${change} (Excel import)`, ip })), session);
     }
+    const receipts = rows.flatMap((r) => (r.stock ? [openingOf(productOf(r), { ...r.stock, mrpChoice: 'separate' })] : []));
+    const merged = (await receiveBatches(t.shopId, receipts, actor, session, now)).filter((x) => x.how === 'merged').length;
     setProgress(tracking, rows.length, total);
-    await refreshRollups(t.shopId, [...touched].map((id) => new Types.ObjectId(id)), session, now);
+    await refreshRollups(t.shopId, [...new Map(receipts.map((x) => [String(x.p._id), x.p._id])).values()], session, now);
     const stocked = rows.filter((r) => r.stock).length;
     await audit({ shopId: t.shopId, userId: actor.id, userName: actor.name, action: 'create', module: 'stock', entityName: 'Excel import', text: `${actor.name} imported ${String(rows.length)} rows — ${String(created.size)} new products, ${String(stocked)} stock rows${priced ? `, ${String(priced)} sell prices changed` : ''}`, ip }, session);
     return { rows: rows.length, newProducts: created.size, merged, stockRows: stocked, sellPrices: priced };

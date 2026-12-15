@@ -6,7 +6,7 @@ import { tenantScoped } from '../../core/tenant-scope';
 import { once } from '../../core/idempotency';
 import { clientRequestId, istDay, monthEnd, objectId, paise } from '../../core/zod';
 import type { Actor } from '../user/actor';
-import { insertProduct, prepareProduct } from '../products/products.service';
+import { assertNewProducts, duplicateOf, insertProducts } from '../products/products.service';
 import { productBodySchema } from '../products/products.validation';
 import { readBillFile, readRows } from './bill-read';
 import { savePurchase } from './purchases.service';
@@ -16,7 +16,7 @@ import { marketSupplier } from './market';
 import { needSwitch } from '../ai/stock-switch';
 import { inr } from '../../utils/money';
 import { readPack } from '../../utils/units';
-import { ProductModel } from '../products/product.model';
+import { ProductModel, type Product } from '../products/product.model';
 import { BatchModel } from '../stock/batch.model';
 import { SupplierModel } from '../suppliers/supplier.model';
 
@@ -101,8 +101,25 @@ export async function previewBill(t: TenantContext, input: BillPreviewInput) {
 export async function previewLines(t: TenantContext, supplierId: Types.ObjectId | null, lines: BillLine[]) {
   const aliases = supplierId ? await BillAliasModel.find({ shopId: t.shopId, supplierId, key: { $in: lines.map((l) => aliasKey(l.name, l.pack)) } }).lean() : [];
   const byKey = new Map(aliases.map((a) => [a.key, a.productId]));
-  const out = [];
-  for (const [i, line] of lines.entries()) out.push({ index: i, ...(await previewLine(t, line, line.productId ? new Types.ObjectId(line.productId) : byKey.get(aliasKey(line.name, line.pack)))) });
+  const ids = lines.map((l) => (l.productId ? new Types.ObjectId(l.productId) : byKey.get(aliasKey(l.name, l.pack))));
+  const chosen = new Map((await ProductModel.find({ shopId: t.shopId, _id: { $in: ids.filter((id) => id !== undefined) }, isActive: true }).select(PRODUCT_FIELDS).lean<ProductRow[]>()).map((p) => [String(p._id), p]));
+  // Names still to find: every product with one of their first words, read once for the whole bill.
+  const first = lines.map((l, i) => (chosen.has(String(ids[i])) ? '' : (coreOf(l.name)[0] ?? '')));
+  const heads = [...new Set(first.filter(Boolean))];
+  const pool = heads.length ? await ProductModel.find({ shopId: t.shopId, isActive: true, searchKey: { $regex: `(^| )(${heads.map(escape).join('|')})` } }).select(`${PRODUCT_FIELDS} searchKey`).lean<ProductRow[]>() : [];
+  const matches = lines.map((line, i) => {
+    const known = chosen.get(String(ids[i]));
+    if (known) return { product: known, matchedBy: 'alias' as const, suggestions: [] };
+    const head = first[i];
+    return head ? byName(line, pool.filter((p) => ` ${p.searchKey}`.includes(` ${head}`))) : byName(line, []);
+  });
+  const shelf = await BatchModel.find({ shopId: t.shopId, productId: { $in: matches.flatMap((m) => (m.product ? [m.product._id] : [])) }, batchNumberUpper: { $in: lines.map((l) => l.batchNumber).filter(Boolean) }, status: { $ne: 'returned' } })
+    .select('productId batchNumber batchNumberUpper quantity mrp expiryDate')
+    .lean();
+  const out = lines.map((line, index) => {
+    const m = matches[index] ?? byName(line, []);
+    return { index, ...previewLine(line, m, shelf.filter((b) => m.product?._id.equals(b.productId) && b.batchNumberUpper === line.batchNumber)) };
+  });
   return { lines: out, counts: countOf(out.map((l) => l.status)) };
 }
 
@@ -110,26 +127,28 @@ const countOf = (s: LineStatus[]) => ({ same: s.filter((x) => x === 'same').leng
 
 const PRODUCT_FIELDS = 'name company strength packSize units defaultRack lastMrp noExpiry scheduleType gstRate isActive';
 
-async function previewLine(t: TenantContext, line: BillLine, aliasId?: Types.ObjectId) {
+type ProductRow = Pick<Product, 'name' | 'company' | 'strength' | 'packSize' | 'units' | 'defaultRack' | 'lastMrp' | 'noExpiry' | 'scheduleType' | 'gstRate' | 'searchKey'> & { _id: Types.ObjectId };
+interface Match {
+  product: ProductRow | null;
+  matchedBy: 'alias' | 'name' | null;
+  suggestions: { id: string; name: string; company: string; score: number }[];
+}
+
+/** The product a bill name surely means, else up to three it may mean. */
+function byName(line: BillLine, pool: ProductRow[]): Match {
+  const company = norm(line.company);
+  const scored = pool
+    .map((p) => ({ p, score: likeness(line.name, p) + (company && norm(p.company).startsWith(company.split(' ')[0] ?? '') ? 0.01 : 0) }))
+    .filter((x) => x.score >= SUGGEST)
+    .sort((a, b) => b.score - a.score);
+  const top = scored[0];
+  const second = scored[1];
+  if (top && top.score >= SURE && (!second || second.score < SURE)) return { product: top.p, matchedBy: 'name', suggestions: [] };
+  return { product: null, matchedBy: null, suggestions: scored.slice(0, 3).map((x) => ({ id: String(x.p._id), name: x.p.name, company: x.p.company, score: Math.round(Math.min(x.score, 1) * 100) / 100 })) };
+}
+
+function previewLine(line: BillLine, { product, matchedBy, suggestions }: Match, found: { _id: Types.ObjectId; batchNumber: string; quantity: number; mrp: number; expiryDate: Date }[]) {
   const notes: string[] = [];
-  let product = aliasId ? await ProductModel.findOne({ shopId: t.shopId, _id: aliasId, isActive: true }).select(PRODUCT_FIELDS).lean() : null;
-  let matchedBy: 'alias' | 'name' | null = product ? 'alias' : null;
-  let suggestions: { id: string; name: string; company: string; score: number }[] = [];
-  if (!product) {
-    const core = coreOf(line.name);
-    const pool = core.length ? await ProductModel.find({ shopId: t.shopId, isActive: true, searchKey: { $regex: `(^| )${escape(core[0] ?? '')}` } }).select(PRODUCT_FIELDS).limit(40).lean() : [];
-    const company = norm(line.company);
-    const scored = pool
-      .map((p) => ({ p, score: likeness(line.name, p) + (company && norm(p.company).startsWith(company.split(' ')[0] ?? '') ? 0.01 : 0) }))
-      .filter((x) => x.score >= SUGGEST)
-      .sort((a, b) => b.score - a.score);
-    const top = scored[0];
-    const second = scored[1];
-    if (top && top.score >= SURE && (!second || second.score < SURE)) {
-      product = top.p;
-      matchedBy = 'name';
-    } else suggestions = scored.slice(0, 3).map((x) => ({ id: String(x.p._id), name: x.p.name, company: x.p.company, score: Math.round(Math.min(x.score, 1) * 100) / 100 }));
-  }
   if (line.oldMrp && line.oldMrp !== line.mrp) notes.push(`The bill shows the old MRP ${inr(line.oldMrp)} → ${inr(line.mrp)}`);
 
   if (!product) {
@@ -140,7 +159,6 @@ async function previewLine(t: TenantContext, line: BillLine, aliasId?: Types.Obj
   let status: LineStatus = 'newBatch';
   let batch: { id: string; batchNumber: string; quantity: number; mrp: number; expiryDate: Date } | null = null;
   if (line.batchNumber) {
-    const found = await BatchModel.find({ shopId: t.shopId, productId: product._id, batchNumberUpper: line.batchNumber, status: { $ne: 'returned' } }).select('batchNumber quantity mrp expiryDate').lean();
     const same = found.find((b) => !line.expiry || b.expiryDate.getTime() === line.expiry.getTime());
     if (same) {
       batch = { id: String(same._id), batchNumber: same.batchNumber, quantity: same.quantity, mrp: same.mrp, expiryDate: same.expiryDate };
@@ -213,33 +231,23 @@ export type BillImportInput = z.infer<typeof billImportSchema>;
 export async function importBill(t: TenantContext, actor: Actor, input: BillImportInput, ip?: string) {
   // Lines the AI filled are saved only while the person's own "add with AI" switch is on.
   if (input.source === 'chat') await needSwitch(t, actor);
-  for (const l of input.lines) if (l.newProduct) await prepareProduct(t, l.newProduct);
+  await assertNewProducts(t, input.lines.flatMap((l) => (l.newProduct ? [l.newProduct] : [])));
   const sup = input.supplierId ? await SupplierModel.findOne({ shopId: t.shopId, _id: new Types.ObjectId(input.supplierId) }).select('market').lean() : null;
   // A cash buy from the market carries no GST bill: no input tax is claimed, the price paid is the cost.
   const market = input.market === true || sup?.market === true;
   return once(t.shopId, 'purchase', input.clientRequestId, async (session) => {
     const supplierId = input.market ? (await marketSupplier(t, actor, session)).id : (input.supplierId ?? '');
-    const made = new Map<string, Types.ObjectId>();
-    const productIds: string[] = [];
-    for (const [i, l] of input.lines.entries()) {
-      if (l.productId) {
-        productIds.push(l.productId);
-        continue;
-      }
-      const np = l.newProduct;
-      if (!np) throw AppError.internal();
-      const key = np.name.toLowerCase();
-      let id = made.get(key);
-      if (!id) {
-        const p = await insertProduct(t, actor, np, null, session, ip).catch((err: unknown) => {
-          if (err instanceof AppError && err.code === 'VALIDATION_ERROR') throw AppError.validation(`Line ${String(i + 1)}: ${err.message}`, [{ field: `body.lines.${String(i)}.newProduct.name`, message: err.message }]);
-          throw err;
-        });
-        id = p._id;
-        made.set(key, id);
-      }
-      productIds.push(String(id));
-    }
+    // One product for every line that names it; `at` is the line it was first on.
+    const fresh = [...new Map(input.lines.flatMap((l, at) => (l.newProduct ? [[l.newProduct.name.toLowerCase(), { input: l.newProduct, photo: null, at }] as const] : [])).reverse()).values()].reverse();
+    const rows = await insertProducts(t, actor, fresh, session, ip).catch((err: unknown) => {
+      const dup = duplicateOf(err);
+      if (!dup) throw err;
+      const at = fresh[dup.index]?.at ?? 0;
+      const message = dup.barcode ? 'Another product has this barcode' : 'A product with this name already exists';
+      throw AppError.validation(`Line ${String(at + 1)}: ${message}`, [{ field: `body.lines.${String(at)}.newProduct.name`, message }]);
+    });
+    const made = new Map(rows.map((p) => [p.nameLower, p._id]));
+    const productIds = input.lines.map((l) => l.productId ?? String(made.get(l.newProduct?.name.toLowerCase() ?? '')));
     const purchase: PurchaseInput = {
       clientRequestId: input.clientRequestId,
       supplierId,

@@ -1,12 +1,13 @@
 import { Types } from 'mongoose';
 import sharp from 'sharp';
+import { afterCursor, page, sortOf } from '../../core/cursor';
 import { AppError } from '../../core/errors';
 import type { AdminActor } from '../admin/admin-auth';
 import { log } from '../admin/admin.service';
 import { SIGNATURES, bytesOf } from '../products/photo';
 import { cleanDoc, mediaIds, plainText, sizeImages, wordCount, type DocNode } from './blog.doc';
 import { BlogCategoryModel, BlogImageModel, BlogPostModel, BlogSettingModel, type BlogCategory, type BlogLang, type BlogPost } from './blog.model';
-import type { AdsInput, CategoryInput, PostInput } from './blog.validation';
+import { POST_STATES, type AdminListQuery, type AdsInput, type CategoryInput, type PostInput } from './blog.validation';
 
 const PAGE = 12;
 const MAX_INPUT_BYTES = 620 * 1024;
@@ -67,14 +68,35 @@ async function categories() {
 
 // ── Admin ──
 
-export async function adminList(q: { q?: string; lang?: BlogLang; status?: 'draft' | 'published' }, now = new Date()) {
+const stateFilter = (state: (typeof POST_STATES)[number], now: Date): Record<string, unknown> =>
+  state === 'live' ? liveFilter(now) : state === 'scheduled' ? { status: 'published', publishedAt: { $gt: now } } : state === 'draft' ? { status: 'draft' } : { featured: true };
+
+export async function adminList(q: AdminListQuery, now = new Date()) {
   const filter: Record<string, unknown> = {};
   if (q.lang) filter.lang = q.lang;
   if (q.status) filter.status = q.status;
   if (q.q) filter.title = { $regex: q.q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), $options: 'i' };
-  const [rows, cats] = await Promise.all([BlogPostModel.find(filter).select('-content -text').sort({ updatedAt: -1 }).limit(500).lean<Lean[]>(), categories()]);
+  if (q.state) Object.assign(filter, stateFilter(q.state, now));
+  if (q.slugs) filter.slug = { $in: q.slugs };
+  const sort = { field: 'updatedAt', dir: -1 as const };
+  const [found, cats, all, inCat, ...states] = await Promise.all([
+    BlogPostModel.find({ $and: [filter, afterCursor(q.cursor, sort)] }).select('-content -text').sort(sortOf(sort)).limit(q.limit + 1).lean<Lean[]>(),
+    categories(),
+    BlogPostModel.countDocuments({}),
+    BlogPostModel.aggregate<{ _id: Types.ObjectId | null; n: number }>([{ $sort: { categoryId: 1 } }, { $group: { _id: '$categoryId', n: { $sum: 1 } } }]),
+    ...POST_STATES.map((s) => BlogPostModel.countDocuments(stateFilter(s, now))),
+  ]);
+  const { items: rows, meta } = page(found, q.limit, (r) => r.updatedAt);
+  const perCat = new Map(inCat.map((c) => [String(c._id), c.n]));
   const sizes = await sizesOf(rows.flatMap((r) => (r.coverId ? [String(r.coverId)] : [])));
-  return { posts: rows.map((r) => card(r, cats.byId, sizes, now)), categories: cats.list.map((c) => ({ ...categoryOut(c), posts: rows.filter((r) => String(r.categoryId) === String(c._id)).length })) };
+  return {
+    data: {
+      posts: rows.map((r) => card(r, cats.byId, sizes, now)),
+      counts: { all, ...Object.fromEntries(POST_STATES.map((s, i) => [s, states[i] ?? 0])) },
+      categories: cats.list.map((c) => ({ ...categoryOut(c), posts: perCat.get(String(c._id)) ?? 0 })),
+    },
+    meta,
+  };
 }
 
 export async function adminGet(id: string, now = new Date()) {

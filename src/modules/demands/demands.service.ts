@@ -35,7 +35,8 @@ const shape = (d: { _id: Types.ObjectId; productId?: Types.ObjectId | null; name
 
 export async function list(t: TenantContext) {
   const rows = await DemandModel.find({ shopId: t.shopId, status: 'open' }).sort({ at: -1, _id: -1 }).limit(500).lean();
-  return rows.map(shape);
+  const low = new Set((await ProductModel.distinct('_id', { shopId: t.shopId, _id: { $in: rows.flatMap((d) => (d.productId ? [d.productId] : [])) }, isActive: true, 'stock.status': { $in: ['low', 'out'] } })).map(String));
+  return rows.map((d) => ({ ...shape(d), low: d.productId ? low.has(String(d.productId)) : false }));
 }
 
 export async function add(t: TenantContext, actor: Actor, input: DemandInput) {

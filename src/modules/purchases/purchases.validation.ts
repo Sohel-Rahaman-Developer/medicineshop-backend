@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { clientRequestId, istDay, LIMIT, monthEnd, objectId, paise } from '../../core/zod';
+import { clientRequestId, idList, istDay, LIMIT, monthEnd, objectId, paise } from '../../core/zod';
 import { ALL_UNITS } from '../../utils/units';
 import { taxRate } from '../tax/tax.validation';
 import { rackCode } from '../products/products.validation';
@@ -69,12 +69,15 @@ export const purchaseListSchema = z
     from: istDay.optional(),
     to: istDay.optional(),
     paymentStatus: z.enum(['paid', 'partial', 'unpaid']).optional(),
+    status: z.enum(['active', 'cancelled']).optional(),
     cursor: z.string().max(400).optional(),
     limit: LIMIT,
   })
   .strict();
 
 export const rangeSchema = z.object({ from: istDay, to: istDay }).strict();
+
+export const lineInfosSchema = z.object({ ids: idList(50) }).strict();
 
 export const lineInfoSchema = z.object({ productId: objectId, supplierId: objectId.optional() }).strict();
 
@@ -101,7 +104,11 @@ export const returnListSchema = z
   .object({ supplierId: objectId.optional(), status: z.enum(['pending', 'settled']).optional(), cursor: z.string().max(400).optional(), limit: LIMIT })
   .strict();
 
-export const candidatesSchema = z.object({ supplierId: objectId, purchaseId: objectId.optional() }).strict();
+/** `batchIds`: ones ticked elsewhere (the expiry centre), read whole. Without `limit` (an app opened before 1.76.0) the first 300 come. */
+export const candidatesSchema = z
+  .object({ supplierId: objectId, purchaseId: objectId.optional(), q: z.string().trim().max(60).optional(), batchIds: idList(100).optional(), cursor: z.string().max(400).optional(), limit: z.coerce.number().int().min(1).max(300).default(300) })
+  .strict();
+export type CandidatesQuery = z.infer<typeof candidatesSchema>;
 
 export const settleSchema = z.object({ creditNoteNumber: z.string().trim().min(1, 'Credit note number is required').max(40) }).strict();
 

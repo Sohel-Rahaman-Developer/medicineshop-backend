@@ -48,6 +48,7 @@ customerSchema.index({ shopId: 1, phone: 1 }, { unique: true });
 customerSchema.index({ shopId: 1, nameLower: 1 });
 customerSchema.index({ shopId: 1, creditBalance: -1, _id: -1 });
 customerSchema.index({ shopId: 1, lastVisit: -1, _id: -1 });
+customerSchema.index({ shopId: 1, createdAt: -1, _id: -1 });
 customerSchema.index({ pointsToken: 1 }, { unique: true, partialFilterExpression: { pointsToken: { $type: 'string' } } });
 customerSchema.plugin(tenantScoped);
 

@@ -12,6 +12,31 @@ export interface ReleaseNote {
 
 export const CHANGELOG: ReleaseNote[] = [
   {
+    version: '1.76.0',
+    date: '2026-12-15',
+    title: 'Long lists scroll fast, long bills save fast',
+    shop: [
+      'Long lists — products, bills, purchases, customers, suppliers, expiry and more — load more as you scroll down. Only the rows near the screen are drawn, so a shop with thousands of medicines stays quick on a phone, and Back brings you to the same row.',
+      'Reorder → By supplier opens one supplier at a time. Share list and PDF still carry the full order.',
+      'Purchase return: search the supplier’s batches by medicine or batch number. What you ticked stays ticked.',
+      'Doctors can be searched; at the counter, a shop with many doctors finds one by typing a few letters.',
+      'A customer’s statement opens with the newest entries — “Show older” brings the rest.',
+      '“Same salt in stock” now tells vitamins apart: B12, D3 and C are never offered for each other, and “Vit. B 12” finds “Vitamin B12”.',
+      'A bill, purchase, supplier bill file, Excel import, stock count or transfer with many medicines saves faster: the whole list is written together, not one medicine at a time.',
+    ],
+    admin: [
+      'Blog, Referrals and Support access load a page at a time; the blog’s search and filters now look through every post on the server.',
+      'Shops and the audit logs load more as you scroll.',
+      'Import posts asks only about the posts in the file, so it stays quick however long the blog grows.',
+    ],
+    api: [
+      'Every growing list is paged, filtered and searched in the database: reorder, day close history, transfers, doctors, customer statement, return candidates, referrals, support and blog join the rest. Answers keep their old shape for apps still open.',
+      'Indexes follow each list’s order (smoke:lists: a page of 30 from 2,000 products reads 83 documents, was 2,053); the ones they replace are dropped after start.',
+      'New: GET /suppliers/names, /stock/reorder/suppliers, /stock/reorder/order, /transfers/past, /purchases/line-infos?ids=, /pos/same-salt?ids=.',
+      'Stock moves, rollups, receipts and audit lines are written in bulk: about the same number of database calls for 3 items as for 30 (smoke:calls).',
+    ],
+  },
+  {
     version: '1.75.4',
     date: '2026-12-15',
     title: 'The daily news post card opens, and its alert emails stop',

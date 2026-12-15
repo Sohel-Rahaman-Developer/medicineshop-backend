@@ -30,7 +30,7 @@ const loyaltySchema = new Schema(
 loyaltySchema.index({ shopId: 1, customerId: 1, createdAt: -1, _id: -1 });
 loyaltySchema.index({ shopId: 1, customerId: 1, createdAt: 1 }, { partialFilterExpression: { remaining: { $gt: 0 } } });
 loyaltySchema.index({ shopId: 1, expiresAt: 1 }, { partialFilterExpression: { remaining: { $gt: 0 } } });
-loyaltySchema.index({ shopId: 1, createdAt: -1 });
+loyaltySchema.index({ shopId: 1, createdAt: -1, _id: -1 });
 loyaltySchema.plugin(tenantScoped);
 
 export const LoyaltyModel = model('LoyaltyTransaction', loyaltySchema);

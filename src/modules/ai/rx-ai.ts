@@ -12,7 +12,7 @@ import { inTransaction } from '../../core/transaction';
 import { GeminiError, generate, schemaFor, textOf, usageOf } from '../../services/gemini';
 import { signal } from '../../services/monitor';
 import { unitWords } from '../../utils/units';
-import { ProductModel } from '../products/product.model';
+import { sameSaltIn } from '../sales/same-salt';
 import { DOSE_PATTERN, type Dose } from '../sales/sale.dose';
 import { posSearch } from '../sales/sales.service';
 import type { Actor } from '../user/actor';
@@ -134,15 +134,6 @@ export interface RxLine {
   options: Hit[];
 }
 
-/** In-stock medicines with the same salt (and strength), the out-of-stock one left out. */
-async function sameSalt(t: TenantContext, salt: string, not: string | null): Promise<Hit[]> {
-  const key = salt.toLowerCase().replace(/\s+/g, ' ').trim();
-  if (key.length < 3) return [];
-  const rows = await ProductModel.find({ shopId: t.shopId, isActive: true, 'stock.sellable': { $gt: 0 } }).select('salt strength').limit(500).lean();
-  const ids = rows.filter((p) => String(p._id) !== not && [p.salt, p.strength].filter(Boolean).join(' ').toLowerCase().replace(/\s+/g, ' ').trim() === key).map((p) => String(p._id));
-  return ids.length ? (await posSearch(t, '', 50, ids.slice(0, 6))).items : [];
-}
-
 /** One written line → a medicine on the shelf, a gap with its same-salt options, or a doubt for the pharmacist. */
 export async function matchLine(t: TenantContext, it: AiRxItem): Promise<RxLine> {
   const dose = doseOf(it);
@@ -155,7 +146,7 @@ export async function matchLine(t: TenantContext, it: AiRxItem): Promise<RxLine>
   if (it.clear && one) return { ...base, status: 'add', hit: one, ...suggestQty(one.units, dose, it.quantity, one.sellable) };
   if (inStock.length) return { ...base, status: 'check', options: inStock.slice(0, 4) };
   const known = hits[0];
-  const options = await sameSalt(t, known?.salt || it.salt, known?.id ?? null);
+  const options = await sameSaltIn(t, known?.salt || it.salt, known?.salt ? '' : it.strength, known?.id ?? null);
   return { ...base, status: it.clear ? 'missing' : 'check', options: options.filter((h) => strengthFits(h, it)).slice(0, 4) };
 }
 

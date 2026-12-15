@@ -126,6 +126,8 @@ const paymentSchema = new Schema(
   { timestamps: true, versionKey: false },
 );
 paymentSchema.index({ shopId: 1, createdAt: -1 });
+paymentSchema.index({ createdAt: -1, _id: -1 });
+paymentSchema.index({ status: 1, paidAt: -1 });
 paymentSchema.index({ 'refunds.rzpRefundId': 1 }, { partialFilterExpression: { 'refunds.rzpRefundId': { $type: 'string' } } });
 paymentSchema.index({ razorpayPaymentId: 1 }, { unique: true, partialFilterExpression: { razorpayPaymentId: { $type: 'string' } } });
 export const SubscriptionPaymentModel = model('SubscriptionPayment', paymentSchema);

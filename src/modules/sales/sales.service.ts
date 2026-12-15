@@ -24,7 +24,7 @@ import { aiOffer } from '../ai/ai-settings';
 import { shopAi } from '../ai/meter';
 import { BatchModel } from '../stock/batch.model';
 import { allocate, daysLeftOut, fefo, hasExpiry, type BatchLike } from '../stock/stock.domain';
-import { applyMove, refreshRollups } from '../stock/stock.ledger';
+import { applyMoves, type MoveMeta, refreshRollups } from '../stock/stock.ledger';
 import type { Actor } from '../user/actor';
 import { atRate, floorOf, priceSale, splitLine, type Part } from './sale.domain';
 import { SaleReturnModel } from './sale-return.model';
@@ -331,10 +331,8 @@ export async function create(t: TenantContext, actor: Actor, input: SaleInput, i
     const billNumber = off ? `${off.code}-${fyOf(now)}-${String(off.seq).padStart(4, '0')}` : await nextNumber(t.shopId, 'sale', now, session, billing.billPrefix);
     // A day already closed counted its drawer without this bill's cash.
     const afterClose = off ? Boolean(await DayCloseModel.exists({ shopId: t.shopId, day: { $gte: istIsoDay(now) } }).session(session)) : false;
-    for (const l of lines) {
-      if (l.stockShort) continue;
-      await applyMove(t.shopId, l.batchId, -l.quantityInBase, { type: 'SALE', refType: 'SALE', refId: saleId, refNumber: billNumber, actor, at: now }, session);
-    }
+    const move: MoveMeta = { type: 'SALE', refType: 'SALE', refId: saleId, refNumber: billNumber, actor, at: now };
+    await applyMoves(t.shopId, lines.filter((l) => !l.stockShort).map((l) => ({ batchId: l.batchId, qty: -l.quantityInBase, meta: move })), session);
     const pts = customer ? await loyalty.afterBill(t, rules, customer, { saleId, billNumber, redeem: points.redeem, earned: points.earned, actor, at: now }, session) : null;
     const modes = [...new Set(payments.map((x) => x.mode))];
     const totalCost = lines.reduce((s, l) => s + l.lineCost, 0);
@@ -681,9 +679,8 @@ export async function cancel(t: TenantContext, actor: Actor, id: string, reason:
       { session },
     );
     if (!done.modifiedCount) throw AppError.conflict(`${s.billNumber} changed meanwhile — reload`);
-    for (const l of s.lines) {
-      await applyMove(t.shopId, l.batchId, l.quantityInBase, { type: 'SALE_CANCEL', refType: 'SALE', refId: s._id, refNumber: s.billNumber, reason, actor, at: now }, session);
-    }
+    const move: MoveMeta = { type: 'SALE_CANCEL', refType: 'SALE', refId: s._id, refNumber: s.billNumber, reason, actor, at: now };
+    await applyMoves(t.shopId, s.lines.map((l) => ({ batchId: l.batchId, qty: l.quantityInBase, meta: move })), session);
     await refreshRollups(t.shopId, [...new Set(s.lines.map((l) => String(l.productId)))].map(oid), session, now);
     if (s.customerId) await customers.takeBack(t, s.customerId, { spend: s.toPay, credit: s.dueAmount, visit: true }, session);
     const spent = s.payments.filter((p) => p.mode === 'CREDIT_NOTE').reduce((a, p) => a + p.amount, 0);

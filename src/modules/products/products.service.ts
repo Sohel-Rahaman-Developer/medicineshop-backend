@@ -6,15 +6,15 @@ import type { TenantContext } from '../../core/middleware/tenant';
 import { versionOf } from '../../core/version';
 import { amountFor, inr } from '../../utils/money';
 import { purchasePack, salePack, toUnits, type Units } from '../../utils/units';
-import { audit } from '../audit/audit.model';
-import { assertRate } from '../tax/tax.service';
+import { audit, auditMany } from '../audit/audit.model';
+import { assertRate, ratesOf } from '../tax/tax.service';
 import { CategoryModel } from '../categories/category.model';
 import { can } from '../rbac/permissions';
 import { PurchaseModel } from '../purchases/purchase.model';
 import { BatchModel } from '../stock/batch.model';
 import { MovementModel } from '../stock/movement.model';
 import { type BatchLike, bucketOf, daysLeftOut, fefo } from '../stock/stock.domain';
-import { ensureRack, freshRead, refreshRollups } from '../stock/stock.ledger';
+import { ensureRacks, freshRead, refreshRollups } from '../stock/stock.ledger';
 import type { Actor } from '../user/actor';
 import { photoUrl, processPhoto } from './photo';
 import { ProductModel, type Product } from './product.model';
@@ -22,7 +22,7 @@ import type { CreateProductInput, ListQuery, PricesInput, UpdateProductInput } f
 
 const DAY = 24 * 60 * 60 * 1000;
 
-const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+export const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 export const searchKeyOf = (p: { name: string; salt: string; company: string }) => norm(`${p.name} ${p.salt} ${p.company}`);
 export const saltKeyOf = (salt: string, strength: string) => (norm(salt) ? `${norm(salt)}|${norm(strength)}` : '');
@@ -90,7 +90,7 @@ function detailShape(p: Lean, category: string, cost: boolean) {
 }
 
 const SORTS: Record<ListQuery['sort'], SortSpec> = {
-  name: { field: 'nameLower', dir: 1 },
+  name: { field: 'nameLower', dir: 1, unique: true },
   expiry: { field: 'stock.expirySort', dir: 1 },
   value: { field: 'stock.value', dir: -1 },
 };
@@ -304,10 +304,18 @@ async function assertCategory(t: TenantContext, categoryId: string) {
   if (!ok) throw AppError.validation('Choose a category', [{ field: 'body.categoryId', message: 'Choose a category' }]);
 }
 
+/** Which unique index a write met, and which of the many documents; null for any other error. */
+export function duplicateOf(err: unknown): { barcode: boolean; index: number } | null {
+  const e = err as { code?: number; message?: string; keyPattern?: Record<string, number>; writeErrors?: { index?: number; errmsg?: string }[] };
+  if (e.code !== 11000) return null;
+  const w = e.writeErrors?.[0];
+  return { barcode: e.keyPattern ? Boolean(e.keyPattern.barcode) : /barcode/.test(`${w?.errmsg ?? ''} ${e.message ?? ''}`.split('dup key')[0] ?? ''), index: w?.index ?? 0 };
+}
+
 const onDuplicate = (err: unknown): never => {
-  const e = err as { code?: number; keyPattern?: Record<string, number> };
-  if (e.code === 11000 && e.keyPattern?.barcode) throw AppError.validation('Another product has this barcode', [{ field: 'body.barcode', message: 'Another product has this barcode' }]);
-  if (e.code === 11000) throw AppError.validation('A product with this name already exists', [{ field: 'body.name', message: 'A product with this name already exists' }]);
+  const dup = duplicateOf(err);
+  if (dup?.barcode) throw AppError.validation('Another product has this barcode', [{ field: 'body.barcode', message: 'Another product has this barcode' }]);
+  if (dup) throw AppError.validation('A product with this name already exists', [{ field: 'body.name', message: 'A product with this name already exists' }]);
   throw err;
 };
 
@@ -383,15 +391,42 @@ export async function prepareProduct(t: TenantContext, input: CreateProductInput
   return input.photo ? { ...(await processPhoto(input.photo)), updatedAt: new Date() } : null;
 }
 
-export async function insertProduct(t: TenantContext, actor: Actor, input: CreateProductInput, photo: Awaited<ReturnType<typeof prepareProduct>>, session: ClientSession, ip?: string) {
-  await ensureRack(t.shopId, input.defaultRack, input.storageType === 'COLD' ? 'COLD' : 'NORMAL', session);
-  const [p] = await ProductModel.create(
-    [{ shopId: t.shopId, ...masterFields(input), ...(input.sellPrice ? { sellPrice: input.sellPrice, sellPriceAt: new Date() } : {}), photo, createdBy: new Types.ObjectId(actor.id), createdByName: actor.name }],
+/** prepareProduct's checks for many new products at once (a supplier bill); their photos come later. */
+export async function assertNewProducts(t: TenantContext, inputs: CreateProductInput[]) {
+  if (!inputs.length) return;
+  const cats = [...new Set(inputs.map((x) => x.categoryId))];
+  const codes = [...new Set(inputs.map((x) => x.barcode).filter(Boolean))];
+  const [found, holder, rates] = await Promise.all([
+    CategoryModel.countDocuments({ shopId: t.shopId, _id: { $in: cats.map((id) => new Types.ObjectId(id)) } }),
+    codes.length ? ProductModel.findOne({ shopId: t.shopId, $or: [{ barcode: { $in: codes } }, { altBarcodes: { $in: codes } }] }).select('name').lean() : null,
+    ratesOf(t),
+  ]);
+  if (found !== cats.length) throw AppError.validation('Choose a category', [{ field: 'body.categoryId', message: 'Choose a category' }]);
+  if (holder) throw AppError.validation(`Another product has this barcode (${holder.name})`, [{ field: 'body.barcode', message: 'Another product has this barcode' }]);
+  const odd = inputs.find((x) => !rates.some((r) => r.rate === x.gstRate));
+  if (odd) await assertRate(t, odd.gstRate);
+}
+
+export async function insertProducts(t: TenantContext, actor: Actor, items: { input: CreateProductInput; photo: Awaited<ReturnType<typeof prepareProduct>> }[], session: ClientSession, ip?: string) {
+  if (!items.length) return [];
+  await ensureRacks(t.shopId, items.map((x) => ({ code: x.input.defaultRack, storageType: x.input.storageType })), session);
+  const made = await ProductModel.insertMany(
+    items.map(({ input, photo }) => ({ shopId: t.shopId, ...masterFields(input), ...(input.sellPrice ? { sellPrice: input.sellPrice, sellPriceAt: new Date() } : {}), photo, createdBy: new Types.ObjectId(actor.id), createdByName: actor.name })),
     { session },
-  ).catch(onDuplicate);
+  );
+  await auditMany(
+    made.map((p, i) => {
+      const price = items[i]?.input.sellPrice;
+      return { shopId: t.shopId, userId: actor.id, userName: actor.name, action: 'create' as const, module: 'products', entityId: String(p._id), entityName: p.name, text: `${actor.name} added product ${p.name}${price ? ` · sell price ${inr(price)}` : ''}`, ip };
+    }),
+    session,
+  );
+  return made;
+}
+
+export async function insertProduct(t: TenantContext, actor: Actor, input: CreateProductInput, photo: Awaited<ReturnType<typeof prepareProduct>>, session: ClientSession, ip?: string) {
+  const [p] = await insertProducts(t, actor, [{ input, photo }], session, ip).catch(onDuplicate);
   if (!p) throw AppError.internal();
-  const sell = input.sellPrice ? ` · sell price ${inr(input.sellPrice)}` : '';
-  await audit({ shopId: t.shopId, userId: actor.id, userName: actor.name, action: 'create', module: 'products', entityId: String(p._id), entityName: p.name, text: `${actor.name} added product ${p.name}${sell}`, ip }, session);
   return p;
 }
 
@@ -423,7 +458,7 @@ export async function update(t: TenantContext, actor: Actor, id: string, input: 
   }
   const photo = input.photo === undefined ? undefined : input.photo === null ? null : { ...(await processPhoto(input.photo)), updatedAt: new Date() };
   await inTransaction(async (session) => {
-    await ensureRack(t.shopId, input.defaultRack, input.storageType === 'COLD' ? 'COLD' : 'NORMAL', session);
+    await ensureRacks(t.shopId, [{ code: input.defaultRack, storageType: input.storageType }], session);
     doc.set(masterFields(input));
     if (!input.barcode) doc.set('barcode', undefined);
     if (photo !== undefined) doc.set('photo', photo);

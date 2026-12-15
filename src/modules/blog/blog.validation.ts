@@ -53,5 +53,18 @@ export const categorySchema = z
   })
   .strict();
 export type CategoryInput = z.infer<typeof categorySchema>;
-export const adminListQuery = z.object({ q: z.string().trim().max(80).optional(), lang: z.enum(BLOG_LANGS).optional(), status: z.enum(POST_STATUS).optional() }).strict();
+export const POST_STATES = ['live', 'scheduled', 'draft', 'featured'] as const;
+/** `slugs`: what an import asks, to see which posts are there already. Without `limit` the first 500 come, as before 1.76.0. */
+export const adminListQuery = z
+  .object({
+    q: z.string().trim().max(80).optional(),
+    lang: z.enum(BLOG_LANGS).optional(),
+    status: z.enum(POST_STATUS).optional(),
+    state: z.enum(POST_STATES).optional(),
+    slugs: z.string().max(5000).transform((v) => v.split(',')).pipe(z.array(slug).min(1).max(60)).optional(),
+    cursor: z.string().max(400).optional(),
+    limit: z.coerce.number().int().min(1).max(500).default(500),
+  })
+  .strict();
+export type AdminListQuery = z.infer<typeof adminListQuery>;
 export const removeSchema = z.object({ reason }).strict();

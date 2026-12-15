@@ -17,12 +17,14 @@ import {
   cancelSchema,
   candidatesSchema,
   lineInfoSchema,
+  lineInfosSchema,
   purchaseListSchema,
   purchaseSchema,
   rangeSchema,
   returnListSchema,
   returnSchema,
   settleSchema,
+  type CandidatesQuery,
   type PurchaseInput,
   type PurchaseListQuery,
   type ReturnInput,
@@ -59,6 +61,15 @@ purchasesRouter.get(
   asyncHandler(async (req: Request, res: Response) => {
     const q = req.query as unknown as { from: Date; to: Date };
     fetched(res, await svc.summary(tenantOf(req), q.from, q.to));
+  }),
+);
+
+purchasesRouter.get(
+  '/line-infos',
+  create,
+  validate({ query: lineInfosSchema }),
+  asyncHandler(async (req: Request, res: Response) => {
+    fetched(res, await svc.lineInfos(tenantOf(req), (req.query as unknown as { ids: string[] }).ids));
   }),
 );
 
@@ -253,8 +264,8 @@ returnsRouter.get(
   create,
   validate({ query: candidatesSchema }),
   asyncHandler(async (req: Request, res: Response) => {
-    const q = req.query as unknown as { supplierId: string; purchaseId?: string };
-    fetched(res, await rsvc.candidates(tenantOf(req), q.supplierId, q.purchaseId));
+    const { items, meta } = await rsvc.candidates(tenantOf(req), req.query as unknown as CandidatesQuery);
+    fetched(res, items, meta);
   }),
 );
 

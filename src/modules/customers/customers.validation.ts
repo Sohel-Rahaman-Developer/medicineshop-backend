@@ -81,6 +81,10 @@ export type AddUdhaarInput = z.infer<typeof addUdhaarSchema>;
 export const correctOldSchema = z.object({ amount: paise('Amount').min(1, 'Amount must be more than 0'), reason: text('Reason', 200).min(3, 'Say why (3 letters at least)') }).strict();
 export type CorrectOldInput = z.infer<typeof correctOldSchema>;
 export type UpdateCustomerInput = z.infer<typeof updateCustomerSchema>;
+// Without `limit` (an app opened before 1.76.0) the first 200 come.
+export const doctorListSchema = z.object({ q: text('Search', 60).optional(), chamber: z.literal('1').optional(), cursor: z.string().max(400).optional(), limit: z.coerce.number().int().min(1).max(200).default(200) }).strict();
+export type DoctorListQuery = z.infer<typeof doctorListSchema>;
+export const statementSchema = z.object({ cursor: z.string().max(20).optional(), limit: z.coerce.number().int().min(1).max(100).optional() }).strict();
 export type CustomerListQuery = z.infer<typeof customerListSchema>;
 export type CollectInput = z.infer<typeof collectSchema>;
 export type DoctorInput = z.infer<typeof doctorSchema>;

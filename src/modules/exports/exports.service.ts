@@ -4,7 +4,7 @@ import { fromBase, type Units } from '../../utils/units';
 import { list as listProducts, seesCost } from '../products/products.service';
 import type { ListQuery } from '../products/products.validation';
 import { get as getPurchase } from '../purchases/purchases.service';
-import { movements, reorder } from '../stock/stock.service';
+import { movements, reorderOrder } from '../stock/stock.service';
 import type { MovementsQuery } from '../stock/stock.validation';
 import { ledger, type LedgerRow } from '../suppliers/suppliers.service';
 
@@ -128,9 +128,8 @@ export async function ledgerPdf(t: TenantContext, id: string, from?: Date, to?: 
 }
 
 export async function reorderPdf(t: TenantContext, target: number, supplierId?: string) {
-  const all = await reorder(t, target);
-  const rows = supplierId ? all.filter((r) => r.lastSupplier?.id === supplierId) : all;
-  const name = supplierId ? (rows[0]?.lastSupplier?.name ?? 'Supplier') : 'All suppliers';
+  const { lines: rows, supplier } = await reorderOrder(t, target, supplierId);
+  const name = supplierId ? (supplier ?? 'Supplier') : 'All suppliers';
   const pdf = await pdfTable<(typeof rows)[number]>({
     shopId: t.shopId,
     title: 'Reorder list',
@@ -139,7 +138,7 @@ export async function reorderPdf(t: TenantContext, target: number, supplierId?: 
       { label: '#', get: (r) => rows.indexOf(r) + 1, w: 0.4 },
       { label: 'Product', get: (r) => r.name, w: 3 },
       { label: 'In stock', get: (r) => `${String(Math.floor(r.sellable / r.units.salePack))} ${r.units.sale}`, num: true, w: 1.2 },
-      { label: 'Order', get: (r) => `${String(r.suggestion.saleUnits)} ${r.units.sale}`, num: true, w: 1.2 },
+      { label: 'Order', get: (r) => `${String(r.saleUnits)} ${r.units.sale}`, num: true, w: 1.2 },
     ],
     rows,
   });

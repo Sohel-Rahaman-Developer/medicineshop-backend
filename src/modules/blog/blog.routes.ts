@@ -9,7 +9,7 @@ import { adminOf, requireAdminRole } from '../admin/admin-auth';
 import { BLOG_LANGS, type BlogLang } from './blog.model';
 import * as svc from './blog.service';
 import * as auto from './blog-auto';
-import { adminListQuery, adsSchema, categorySchema, dateSchema, listQuery, postSchema, removeSchema, slug, type AdsInput, type CategoryInput, type DateInput, type PostInput } from './blog.validation';
+import { adminListQuery, adsSchema, categorySchema, dateSchema, listQuery, postSchema, removeSchema, slug, type AdminListQuery, type AdsInput, type CategoryInput, type DateInput, type PostInput } from './blog.validation';
 
 const superOnly = requireAdminRole('super');
 const id = (req: Request) => (req.params as { id: string }).id;
@@ -17,7 +17,7 @@ const id = (req: Request) => (req.params as { id: string }).id;
 /** D115: the console's blog — every admin reads, the super admin writes. Mounted after requireAdmin. */
 export const blogAdminRouter = Router();
 
-blogAdminRouter.get('/posts', validate({ query: adminListQuery }), asyncHandler(async (req: Request, res: Response) => { fetched(res, await svc.adminList(req.query)); }));
+blogAdminRouter.get('/posts', validate({ query: adminListQuery }), asyncHandler(async (req: Request, res: Response) => { const r = await svc.adminList(req.query as unknown as AdminListQuery); fetched(res, r.data, r.meta); }));
 blogAdminRouter.get('/posts/:id', validate({ params: idParams }), asyncHandler(async (req: Request, res: Response) => { fetched(res, await svc.adminGet(id(req))); }));
 blogAdminRouter.post('/posts', superOnly, validate({ body: postSchema }), asyncHandler(async (req: Request, res: Response) => { const p = await svc.createPost(adminOf(req), req.body as PostInput, req.ip); created(res, p, p.status === 'draft' ? 'Draft saved' : p.scheduled ? 'Scheduled' : 'Published'); }));
 blogAdminRouter.put('/posts/:id', superOnly, validate({ params: idParams, body: postSchema }), asyncHandler(async (req: Request, res: Response) => { const p = await svc.updatePost(adminOf(req), id(req), req.body as PostInput, req.ip); sent(res, p, p.status === 'draft' ? 'Draft saved' : p.scheduled ? 'Scheduled' : 'Saved — live on the blog'); }));

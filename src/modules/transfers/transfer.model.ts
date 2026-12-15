@@ -59,8 +59,8 @@ const transferSchema = new Schema(
   },
   { timestamps: true, versionKey: false },
 );
-transferSchema.index({ fromShopId: 1, sentAt: -1 });
-transferSchema.index({ toShopId: 1, status: 1, sentAt: -1 });
+transferSchema.index({ fromShopId: 1, sentAt: -1, _id: -1 });
+transferSchema.index({ toShopId: 1, status: 1, sentAt: -1, _id: -1 });
 
 export type StockTransfer = InferSchemaType<typeof transferSchema>;
 export const StockTransferModel = model('StockTransfer', transferSchema);

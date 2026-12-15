@@ -14,7 +14,7 @@ import * as loyalty from '../loyalty/loyalty.service';
 import { ShopModel } from '../shops/shop.model';
 import { BatchModel } from '../stock/batch.model';
 import { daysLeftOut, hasExpiry } from '../stock/stock.domain';
-import { applyMove, refreshRollups } from '../stock/stock.ledger';
+import { applyMoves, refreshRollups } from '../stock/stock.ledger';
 import type { Actor } from '../user/actor';
 import { packWords, returnShare } from './sale.domain';
 import { SaleModel } from './sale.model';
@@ -112,10 +112,8 @@ export async function create(t: TenantContext, actor: Actor, input: SaleReturnIn
     const id = new Types.ObjectId();
     const returnNumber = await nextNumber(t.shopId, 'saleReturn', now, session);
     const creditNoteNumber = input.refundMode === 'CREDIT_NOTE' ? await nextNumber(t.shopId, 'creditNote', now, session) : undefined;
-    for (const l of lines) {
-      await BatchModel.updateOne({ shopId: t.shopId, _id: l.batchId, status: 'returned' }, { $set: { status: 'active' } }, { session });
-      await applyMove(t.shopId, l.batchId, l.quantity, { type: 'SALE_RETURN', refType: 'SALE_RETURN', refId: id, refNumber: returnNumber, reason: `${s.billNumber} · ${l.reason}`, actor, at: now }, session);
-    }
+    await BatchModel.updateMany({ shopId: t.shopId, _id: { $in: lines.map((l) => l.batchId) }, status: 'returned' }, { $set: { status: 'active' } }, { session });
+    await applyMoves(t.shopId, lines.map((l) => ({ batchId: l.batchId, qty: l.quantity, meta: { type: 'SALE_RETURN', refType: 'SALE_RETURN', refId: id, refNumber: returnNumber, reason: `${s.billNumber} · ${l.reason}`, actor, at: now } })), session);
     await refreshRollups(t.shopId, [...new Set(lines.map((l) => String(l.productId)))].map(oid), session, now);
     if (s.customerId) await customers.takeBack(t, s.customerId, { spend: money, credit: adjusted, visit: false }, session);
     const moved = await loyalty.takeBack(t, await loyalty.rules(t, session), s, { reverse: pts.reverse, restore: pts.restore, refType: 'RETURN', refId: id, refNumber: returnNumber, reason: `Return of ${s.billNumber}`, actor, at: now }, session);

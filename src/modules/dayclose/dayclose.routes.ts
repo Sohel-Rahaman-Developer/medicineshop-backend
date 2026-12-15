@@ -23,8 +23,10 @@ dayCloseRouter.get(
 dayCloseRouter.get(
   '/history',
   counter,
+  validate({ query: svc.historySchema }),
   asyncHandler(async (req: Request, res: Response) => {
-    fetched(res, await svc.history(tenantOf(req)));
+    const { items, meta } = await svc.history(tenantOf(req), req.query as unknown as { cursor?: string; limit: number });
+    fetched(res, items, meta);
   }),
 );
 

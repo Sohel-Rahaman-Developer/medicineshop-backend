@@ -10,27 +10,38 @@ import { fromBase, salePack, type Units } from '../../utils/units';
 import { audit } from '../audit/audit.model';
 import { nextNumber } from '../counters/counter.model';
 import { ProductModel } from '../products/product.model';
+import { norm } from '../products/products.service';
 import { BatchModel } from '../stock/batch.model';
 import { bucketOf, daysLeftOut } from '../stock/stock.domain';
-import { applyMove, refreshRollups } from '../stock/stock.ledger';
+import { applyMoves, markReturned, refreshRollups } from '../stock/stock.ledger';
 import { credit } from '../suppliers/supplier.ledger';
 import { SupplierModel } from '../suppliers/supplier.model';
 import type { Actor } from '../user/actor';
 import { PurchaseModel, PurchaseReturnModel } from './purchase.model';
-import type { ReturnInput, ReturnListQuery } from './purchases.validation';
+import type { CandidatesQuery, ReturnInput, ReturnListQuery } from './purchases.validation';
 
 const oid = (id: string) => new Types.ObjectId(id);
+const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const REASON: Record<string, string> = { EXPIRY: 'expiry', NEAR_EXPIRY: 'near expiry', DAMAGED: 'damaged', WRONG_ITEM: 'wrong item' };
 
 /** A supplier's batches still on the shelf, the ones expiring first on top (sandbox S33). */
-export async function candidates(t: TenantContext, supplierId: string, purchaseId?: string) {
+export async function candidates(t: TenantContext, q: CandidatesQuery) {
   const now = new Date();
-  const filter: Record<string, unknown> = { shopId: t.shopId, supplierId: oid(supplierId), status: { $ne: 'returned' }, quantity: { $gt: 0 } };
-  if (purchaseId) filter.purchaseId = oid(purchaseId);
-  const rows = await BatchModel.find(filter).sort({ expiryDate: 1, _id: 1 }).limit(300).lean();
+  const filter: Record<string, unknown> = { shopId: t.shopId, supplierId: oid(q.supplierId), status: { $ne: 'returned' }, quantity: { $gt: 0 } };
+  if (q.purchaseId) filter.purchaseId = oid(q.purchaseId);
+  if (q.batchIds) filter._id = { $in: q.batchIds.map(oid) };
+  if (q.q) {
+    const words = norm(q.q).split(' ').filter(Boolean).slice(0, 6);
+    const named = words.length ? await ProductModel.distinct('_id', { shopId: t.shopId, $and: words.map((w) => ({ searchKey: { $regex: `(^| )${escape(w)}` } })) }) : [];
+    filter.$or = [{ batchNumberUpper: { $regex: `^${escape(q.q.toUpperCase())}` } }, { productId: { $in: named } }];
+  }
+  const sort = { field: 'expiryDate', dir: 1 as const };
+  const after = afterCursor(q.cursor, sort);
+  const found = await BatchModel.find(Object.keys(after).length ? { ...filter, $and: [after] } : filter).sort({ expiryDate: 1, _id: 1 }).limit(q.limit + 1).lean();
+  const { items: rows, meta } = page(found, q.limit, (b) => b.expiryDate);
   const products = await ProductModel.find({ shopId: t.shopId, _id: { $in: [...new Set(rows.map((b) => String(b.productId)))].map(oid) } }).select('name units gstRate storageType').lean();
   const byId = new Map(products.map((p) => [String(p._id), p]));
-  return rows.map((b) => {
+  const items = rows.map((b) => {
     const p = byId.get(String(b.productId));
     const u = p?.units as Units | undefined;
     return {
@@ -50,6 +61,7 @@ export async function candidates(t: TenantContext, supplierId: string, purchaseI
       invoiceNumber: b.purchaseInvoiceNumber ?? null,
     };
   });
+  return { items, meta };
 }
 
 export async function create(t: TenantContext, actor: Actor, input: ReturnInput, ip?: string) {
@@ -81,14 +93,14 @@ export async function create(t: TenantContext, actor: Actor, input: ReturnInput,
       if (String(b.supplierId) !== String(sup._id)) throw bad(`Batch ${b.batchNumber} did not come from ${sup.name}`);
       if (pur && String(b.purchaseId) !== String(pur._id)) throw bad(`Batch ${b.batchNumber} is not on ${pur.purchaseNumber}`);
       if (l.quantity > b.quantity) throw AppError.conflict(`Only ${fromBase(b.quantity, p.units as Units)} of ${b.batchNumber} is left`);
-      const moved = await applyMove(t.shopId, b._id, -l.quantity, { type: 'PURCHASE_RETURN', refType: 'PURCHASE_RETURN', refId: id, refNumber: number, reason: REASON[input.reason], actor, at: now }, session);
-      if (moved.after === 0) await BatchModel.updateOne({ shopId: t.shopId, _id: b._id }, { $set: { status: 'returned' } }, { session });
       const amount = l.quantity * b.costPerBaseUnit;
       const g = gstExclusive(amount, p.gstRate);
       subtotal += amount;
       tax += g.tax;
       lines.push({ productId: p._id, productName: p.name, batchId: b._id, batchNumber: b.batchNumber, expiryDate: b.expiryDate, quantity: l.quantity, costPerBaseUnit: b.costPerBaseUnit, gstRate: p.gstRate, amount, tax: g.tax });
     }
+    const left = await applyMoves(t.shopId, input.lines.map((l) => ({ batchId: oid(l.batchId), qty: -l.quantity, meta: { type: 'PURCHASE_RETURN', refType: 'PURCHASE_RETURN', refId: id, refNumber: number, reason: REASON[input.reason], actor, at: now } })), session);
+    await markReturned(t.shopId, left, session);
     const total = subtotal + tax;
     const gives = input.credit ?? total;
     if (gives > total * 2) throw AppError.validation('That is more than twice what it cost — check the amount', [{ field: 'body.credit', message: 'That is more than twice what it cost — check the amount' }]);

@@ -52,6 +52,8 @@ const email = z.email('Enter a valid email').max(160);
 /** SECURITY §6 (B9): an admin action without a reason is refused. */
 const reason = z.string().trim().min(5, 'Say why (5 letters at least)').max(300);
 const listQuery = z.object({ q: z.string().trim().max(80).optional(), status: z.enum(['trial', 'active', 'grace', 'expired', 'cancelled', 'suspended']).optional(), sort: z.enum(['new', 'active']).optional(), seen: z.enum(['today', 'idle7', 'idle30']).optional(), use: z.enum(STAGES).optional(), cursor: z.string().max(400).optional(), limit: LIMIT }).strict();
+/** An admin tab opened before 1.76.0 sends no `limit` and gets as many rows as it did. */
+const pageQuery = (most: number) => z.object({ cursor: z.string().max(400).optional(), limit: z.coerce.number().int().min(1).max(most).default(most) }).strict();
 const payQuery = z.object({ status: z.enum(['paid', 'failed']).optional(), cursor: z.string().max(400).optional(), limit: LIMIT }).strict();
 // D113: the package carries what it opens and its users; each plan its price before GST (whole rupees) and its days.
 const packageSchema = z.object({ tier: z.enum(TIERS), name: z.string().trim().min(2).max(20), maxUsers: z.number().int().min(1).max(200), features: z.array(z.enum(FEATURES)).max(FEATURES.length).refine((f) => new Set(f).size === f.length, 'Each feature once') }).strict();
@@ -187,7 +189,7 @@ adminRouter.put('/gateway/charge', superOnly, validate({ body: z.object({ bps: z
 adminRouter.put('/gateway/billing', superOnly, validate({ body: billingBody }), asyncHandler(async (req: Request, res: Response) => { const b = req.body as BillingInput & { reason: string }; sent(res, await gw.updateBilling(adminOf(req), { gstin: b.gstin, state: b.state, sac: b.sac }, b.reason, req.ip), 'Invoice details saved'); }));
 
 // D80: referral program — the terms are super's; who referred a shop is support's (shops role).
-adminRouter.get('/referrals', asyncHandler(async (_req: Request, res: Response) => { fetched(res, await svc.referrals()); }));
+adminRouter.get('/referrals', validate({ query: pageQuery(200) }), asyncHandler(async (req: Request, res: Response) => { const r = await svc.referrals(req.query as unknown as { cursor?: string; limit: number }); fetched(res, r.data, r.meta); }));
 adminRouter.put('/referrals/settings', superOnly, validate({ body: z.object({ settings: referralSettingsSchema, reason }).strict() }), asyncHandler(async (req: Request, res: Response) => { const b = req.body as { settings: ReferralSettings; reason: string }; sent(res, await svc.saveReferral(adminOf(req), b.settings, b.reason, req.ip), 'Referral settings saved'); }));
 adminRouter.put('/shops/:id/referrer', shopsRole, validate({ params: idParams, body: z.object({ referrerShopId: objectId.nullable(), reason }).strict() }), asyncHandler(async (req: Request, res: Response) => { const b = req.body as { referrerShopId: string | null; reason: string }; await svc.setReferrer(adminOf(req), (req.params as { id: string }).id, b.referrerShopId, b.reason, req.ip); sent(res, await svc.shop((req.params as { id: string }).id), b.referrerShopId ? 'Referrer saved' : 'Referrer removed'); }));
 
@@ -281,7 +283,7 @@ adminRouter.get('/release', (_req: Request, res: Response) => { fetched(res, { .
 
 // SANDBOX A16: support asks, the owner decides in the shop app, then read-only reports for the hours given.
 adminRouter.post('/shops/:id/support', shopsRole, validate({ params: idParams, body: z.object({ hours: z.union([z.literal(1), z.literal(4), z.literal(24)]), reason }).strict() }), asyncHandler(async (req: Request, res: Response) => { const b = req.body as { hours: number; reason: string }; sent(res, await support.request(adminOf(req), (req.params as { id: string }).id, b.hours, b.reason, req.ip), 'Request sent to the owner'); }));
-adminRouter.get('/support', asyncHandler(async (_req: Request, res: Response) => { fetched(res, await support.forAdmin()); }));
+adminRouter.get('/support', validate({ query: pageQuery(100) }), asyncHandler(async (req: Request, res: Response) => { const r = await support.forAdmin(req.query as unknown as { cursor?: string; limit: number }); fetched(res, r.items, r.meta); }));
 adminRouter.get(
   '/support/:id/r/:key',
   shopsRole,

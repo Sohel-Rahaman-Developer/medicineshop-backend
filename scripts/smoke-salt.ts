@@ -95,6 +95,26 @@ async function main() {
   check('the AI not reached → 503 “No tokens were taken”, the hold all back, nothing kept', down.status === 503 && (down.json.error?.message ?? '').includes('No tokens were taken') && (await CoinWalletModel.findOne({ shopId: shop }).lean())?.balance === before && !(await SaltNoteModel.exists({ shopId: shop, key: 'glycomet gp 1' })), code(down));
   check('two letters → 422', (await owner.post('/pos/find-salt', { name: 'ab', confirm: true })).status === 422);
 
+  section('4. Vitamins and look-alike salts are never mixed up');
+  const kept: Record<string, string> = {};
+  const add = async (name: string, salt: string, strength: string) => { kept[name] = await mk(owner, name, salt, strength); await stock(kept[name], `V${String(Object.keys(kept).length)}`); };
+  for (const [name, salt, strength] of [
+    ['Meconerv 500', 'Vitamin B12', '500 mcg'], ['Nurokind B 12', 'Vit. B 12', '500mcg'], ['Nurokind 1500', 'Vitamin B-12', '1500 mcg'],
+    ['Uprise D3', 'Vitamin D3', '60,000 IU'], ['Calcirol', 'Vit D3', '60K'], ['Limcee', 'Vitamin C', '500 mg'], ['Celin', 'Vit. C I.P.', '500mg'],
+    ['Shelcal', 'Calcium Carbonate + Vitamin D3', '500 mg'], ['CCM', 'D3 + Calcium Carbonate', '500 mg'], ['Evion', 'Vitamin E', '400 mg'],
+    ['Havpur', 'Hepatitis A Vaccine', ''], ['Engerix', 'Hepatitis B Vaccine', ''],
+  ] as const) await add(name, salt, strength);
+  const like = async (name: string) => data<{ options: Hit[] }>(await owner.get(`/pos/same-salt/${kept[name] ?? ''}`)).options.map((o) => o.name).sort().join();
+  for (const [name, want] of [
+    ['Meconerv 500', 'Nurokind B 12'], ['Nurokind 1500', ''], ['Uprise D3', 'Calcirol'], ['Limcee', 'Celin'], ['Celin', 'Limcee'],
+    ['Shelcal', 'CCM'], ['CCM', 'Shelcal'], ['Evion', ''], ['Havpur', ''], ['Engerix', ''],
+  ] as const) {
+    const got = await like(name);
+    check(`${name} → ${want || 'nothing else'}`, got === want, got);
+  }
+  const many = data<{ id: string; options: Hit[] }[]>(await owner.get(`/pos/same-salt?ids=${[kept['Limcee'], kept['Uprise D3'], crocin].join()}`));
+  check('three asked in one call → each gets only its own', many.length === 3 && many.map((m) => m.options.map((o) => o.name).sort().join()).sort().join('|') === 'Calcirol|Calpol 650,Dolo 650 Tablet|Celin', JSON.stringify(many.map((m) => m.options.map((o) => o.name))));
+
   await fake.close();
   await h.close();
   finish();

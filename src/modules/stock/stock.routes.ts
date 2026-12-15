@@ -26,6 +26,7 @@ import {
   type ExpiryQuery,
   type MovementsQuery,
   type OpeningInput,
+  type ReorderQuery,
 } from './stock.validation';
 
 export const stockRouter = Router();
@@ -178,7 +179,26 @@ stockRouter.get(
   view,
   validate({ query: reorderQuerySchema }),
   asyncHandler(async (req: Request, res: Response) => {
-    fetched(res, await svc.reorder(tenantOf(req), (req.query as unknown as { target: number }).target));
+    const { items, meta } = await svc.reorder(tenantOf(req), req.query as unknown as ReorderQuery);
+    fetched(res, items, meta);
+  }),
+);
+
+stockRouter.get(
+  '/reorder/suppliers',
+  view,
+  asyncHandler(async (req: Request, res: Response) => {
+    fetched(res, await svc.reorderSuppliers(tenantOf(req)));
+  }),
+);
+
+stockRouter.get(
+  '/reorder/order',
+  view,
+  validate({ query: reorderPdfQuerySchema }),
+  asyncHandler(async (req: Request, res: Response) => {
+    const q = req.query as unknown as { target: number; supplierId?: string };
+    fetched(res, await svc.reorderOrder(tenantOf(req), q.target, q.supplierId));
   }),
 );
 

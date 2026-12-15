@@ -27,6 +27,14 @@ suppliersRouter.get(
 );
 
 suppliersRouter.get(
+  '/names',
+  view,
+  asyncHandler(async (req: Request, res: Response) => {
+    fetched(res, await svc.names(tenantOf(req)));
+  }),
+);
+
+suppliersRouter.get(
   '/summary',
   view,
   asyncHandler(async (req: Request, res: Response) => {

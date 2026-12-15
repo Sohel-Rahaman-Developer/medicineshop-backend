@@ -1,9 +1,10 @@
 import { Types } from 'mongoose';
 import { z } from 'zod';
+import { afterCursor, page, sortOf } from '../../core/cursor';
 import { AppError } from '../../core/errors';
 import type { TenantContext } from '../../core/middleware/tenant';
 import { inTransaction } from '../../core/transaction';
-import { istDay, paise } from '../../core/zod';
+import { istDay, LIMIT, paise } from '../../core/zod';
 import { istClock, istIsoDay } from '../../utils/date';
 import { fyOf } from '../../utils/fy';
 import { inr } from '../../utils/money';
@@ -29,6 +30,7 @@ const nextDay = (day: string) => istIsoDay(new Date(startOf(day).getTime() + DAY
 /** Closing before 6 am is still last night's work. */
 const LATE_UNTIL = '06:00';
 
+export const historySchema = z.object({ cursor: z.string().max(400).optional(), limit: LIMIT }).strict();
 export const statusSchema = z.object({ day: istDay.optional() }).strict();
 export const closeSchema = z
   .object({
@@ -171,9 +173,11 @@ export async function status(t: TenantContext, asked?: Date) {
   return { day, today, isToday: day === today, yesterday: open ? yesterday : null, lastClosed: last?.day ?? null, closed: closed ? shape(closed) : null, cash };
 }
 
-export async function history(t: TenantContext) {
-  const rows = await DayCloseModel.find({ shopId: t.shopId }).sort({ dayStart: -1 }).limit(30).lean();
-  return rows.map(shape);
+export async function history(t: TenantContext, q: { cursor?: string; limit: number }) {
+  const sort = { field: 'dayStart', dir: -1 as const, unique: true };
+  const rows = await DayCloseModel.find({ shopId: t.shopId, ...afterCursor(q.cursor, sort) }).sort(sortOf(sort)).limit(q.limit + 1).lean();
+  const { items, meta } = page(rows, q.limit, (r) => r.dayStart);
+  return { items: items.map(shape), meta };
 }
 
 /** Close a day: the server works out what the drawer should hold; a mismatch needs a note (PLAN §35.3). */

@@ -42,6 +42,7 @@ const referralSchema = new Schema(
   },
   { timestamps: true, versionKey: false },
 );
+referralSchema.index({ createdAt: -1, _id: -1 });
 referralSchema.index({ referrerShopId: 1, createdAt: -1 });
 referralSchema.index({ referrerShopId: 1, reward: 1, qualifiedAt: 1 });
 export const ReferralModel = model('Referral', referralSchema);

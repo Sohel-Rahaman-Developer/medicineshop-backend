@@ -26,7 +26,7 @@ export const supplierSchema = z
   .strict();
 
 export const supplierListSchema = z
-  .object({ q: z.string().trim().max(60).optional(), cursor: z.string().max(400).optional(), limit: LIMIT })
+  .object({ q: z.string().trim().max(60).optional(), sort: z.enum(['due', 'name']).default('due'), cursor: z.string().max(400).optional(), limit: LIMIT })
   .strict();
 
 export const ledgerQuerySchema = z.object({ from: istDay.optional(), to: istDay.optional() }).strict();

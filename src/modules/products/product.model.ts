@@ -83,9 +83,11 @@ productSchema.index({ shopId: 1, barcode: 1 }, { unique: true, partialFilterExpr
 productSchema.index({ shopId: 1, altBarcodes: 1 });
 productSchema.index({ shopId: 1, categoryId: 1 });
 productSchema.index({ shopId: 1, saltKey: 1 });
-productSchema.index({ shopId: 1, createdAt: -1 });
+productSchema.index({ shopId: 1, createdAt: -1, _id: -1 });
 productSchema.index({ shopId: 1, isActive: 1, 'stock.status': 1, nameLower: 1 });
-productSchema.index({ shopId: 1, isActive: 1, 'stock.expirySort': 1 });
+productSchema.index({ shopId: 1, isActive: 1, 'stock.expirySort': 1, _id: 1 });
+productSchema.index({ shopId: 1, isActive: 1, 'stock.value': -1, _id: -1 });
+productSchema.index({ shopId: 1, isActive: 1, company: 1 });
 productSchema.index({ shopId: 1, 'stock.validUntil': 1 });
 productSchema.plugin(tenantScoped);
 

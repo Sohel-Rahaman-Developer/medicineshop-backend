@@ -4,7 +4,7 @@ import { AppError } from '../../core/errors';
 import { BOLD, FONT, rupees } from '../../core/export';
 import type { TenantContext } from '../../core/middleware/tenant';
 import { salePack, type Units } from '../../utils/units';
-import { audit } from '../audit/audit.model';
+import { type AuditEntry, auditMany } from '../audit/audit.model';
 import { CounterModel } from '../counters/counter.model';
 import { ProductModel } from '../products/product.model';
 import { PurchaseModel } from '../purchases/purchase.model';
@@ -94,27 +94,31 @@ export async function items(t: TenantContext, q: { ids?: string[]; purchase?: st
  * number of the shop's own series; a number someone already typed on another product is skipped.
  */
 export async function giveBarcodes(t: TenantContext, actor: Actor, productIds: string[], ip?: string) {
-  const products = await ProductModel.find({ shopId: t.shopId, _id: { $in: productIds.map((id) => new Types.ObjectId(id)) } }).select('name barcode').lean<{ _id: Types.ObjectId; name: string; barcode?: string | null }[]>();
+  const ids = [...new Set(productIds)].map((id) => new Types.ObjectId(id));
+  const none = { $or: [{ barcode: { $exists: false } }, { barcode: null }, { barcode: '' }] };
   const out: { productId: string; barcode: string; bars: ReturnType<typeof barsOf> }[] = [];
-  for (const p of products) {
-    if (p.barcode) continue;
-    for (let tries = 0; tries < 20; tries++) {
-      const doc = await CounterModel.findOneAndUpdate({ _id: `${String(t.shopId)}:labelCode`, shopId: t.shopId }, { $inc: { seq: 1 } }, { upsert: true, returnDocument: 'after' }).lean();
-      const code = inStoreCode(doc.seq);
-      const taken = await ProductModel.exists({ shopId: t.shopId, $or: [{ barcode: code }, { altBarcodes: code }] });
-      if (taken) continue;
-      const set = await ProductModel.updateOne({ shopId: t.shopId, _id: p._id, $or: [{ barcode: { $exists: false } }, { barcode: null }, { barcode: '' }] }, { $set: { barcode: code } }).catch((e: unknown) => {
-        if ((e as { code?: number }).code === 11000) return null;
-        throw e;
-      });
-      if (!set) continue;
-      if (set.modifiedCount) {
-        out.push({ productId: String(p._id), barcode: code, bars: barsOf(code) });
-        await audit({ shopId: t.shopId, userId: actor.id, userName: actor.name, action: 'update', module: 'products', entityId: String(p._id), entityName: p.name, text: `${actor.name} gave ${p.name} the shop's own barcode ${code}`, ip });
-      }
-      break;
+  const logs: AuditEntry[] = [];
+  // One round for the whole list; another only for products whose number turned out to be taken.
+  for (let round = 0; round < 20; round++) {
+    const left = await ProductModel.find({ shopId: t.shopId, _id: { $in: ids }, ...none }).select('name').lean();
+    if (!left.length) break;
+    const doc = await CounterModel.findOneAndUpdate({ _id: `${String(t.shopId)}:labelCode`, shopId: t.shopId }, { $inc: { seq: left.length } }, { upsert: true, returnDocument: 'after' }).lean();
+    const codes = left.map((_, i) => inStoreCode(doc.seq - left.length + 1 + i));
+    const taken = new Set((await ProductModel.find({ shopId: t.shopId, $or: [{ barcode: { $in: codes } }, { altBarcodes: { $in: codes } }] }).select('barcode altBarcodes').lean()).flatMap((p) => [p.barcode ?? '', ...(p.altBarcodes ?? [])]));
+    const free = codes.filter((c) => !taken.has(c));
+    const giving = left.slice(0, free.length).map((p, i) => ({ p, code: free[i] ?? '' }));
+    if (!giving.length) continue;
+    await ProductModel.bulkWrite(giving.map(({ p, code }) => ({ updateOne: { filter: { shopId: t.shopId, _id: p._id, ...none }, update: { $set: { barcode: code } } } })), { ordered: false }).catch((e: unknown) => {
+      if ((e as { code?: number }).code !== 11000) throw e;
+    });
+    const given = new Map((await ProductModel.find({ shopId: t.shopId, _id: { $in: giving.map((g) => g.p._id) } }).select('barcode').lean()).map((p) => [String(p._id), p.barcode]));
+    for (const { p, code } of giving) {
+      if (given.get(String(p._id)) !== code) continue;
+      out.push({ productId: String(p._id), barcode: code, bars: barsOf(code) });
+      logs.push({ shopId: t.shopId, userId: actor.id, userName: actor.name, action: 'update', module: 'products', entityId: String(p._id), entityName: p.name, text: `${actor.name} gave ${p.name} the shop's own barcode ${code}`, ip });
     }
   }
+  await auditMany(logs);
   return out;
 }
 

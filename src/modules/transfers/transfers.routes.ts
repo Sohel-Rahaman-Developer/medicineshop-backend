@@ -26,6 +26,7 @@ const view = requirePermission('stock', 'view');
 const edit = requirePermission('stock', 'edit');
 
 transfersRouter.get('/', view, asyncHandler(async (req: Request, res: Response) => { fetched(res, await svc.list(tenantOf(req))); }));
+transfersRouter.get('/past', view, validate({ query: z.object({ way: z.enum(['in', 'out']), cursor: z.string().max(400).optional() }).strict() }), asyncHandler(async (req: Request, res: Response) => { const q = req.query as unknown as { way: 'in' | 'out'; cursor?: string }; const r = await svc.past(tenantOf(req), q.way, q.cursor); fetched(res, r.items, r.meta); }));
 transfersRouter.post('/', edit, validate({ body: sendBody }), asyncHandler(async (req: Request, res: Response) => {
   const out = await svc.send(tenantOf(req), await actorOf(req), req.body as svc.SendInput, req.ip);
   created(res, out, `${out.number} sent — the stock is on its way`);

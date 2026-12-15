@@ -1,6 +1,7 @@
 import { randomInt } from 'node:crypto';
 import { Types, type ClientSession } from 'mongoose';
 import { z } from 'zod';
+import { afterCursor, page, sortOf } from '../../core/cursor';
 import { AppError } from '../../core/errors';
 import { FieldStaffModel } from '../field/field.model';
 import { ShopModel } from '../shops/shop.model';
@@ -141,11 +142,13 @@ export async function forShop(shopId: Types.ObjectId, now = new Date()) {
   return { ...st, code, offer: offer ? { kind: offer.kind, pct: offer.pct, until: offer.until } : null, ...both, rewardsReady: both.referred.filter((r) => r.reward === 'ready').length };
 }
 
-/** Admin: every referral, newest first (the last 200). */
-export async function allReferrals() {
-  const rows = await ReferralModel.find({}).sort({ createdAt: -1 }).limit(200).lean<Row[]>();
+/** Admin: every referral, newest first, a page at a time. */
+export async function allReferrals(q: { cursor?: string; limit: number }) {
+  const sort = { field: 'createdAt', dir: -1 as const };
+  const found = await ReferralModel.find(afterCursor(q.cursor, sort)).sort(sortOf(sort)).limit(q.limit + 1).lean<(Row & { createdAt: Date })[]>();
+  const { items: rows, meta } = page(found, q.limit, (r) => r.createdAt);
   const list = await names([...new Set(rows.flatMap((r) => [String(r.referrerShopId), String(r.refereeShopId)]))].map((id) => new Types.ObjectId(id)));
-  return rows.map((r) => shape(r, list));
+  return { items: rows.map((r) => shape(r, list)), meta };
 }
 
 /**

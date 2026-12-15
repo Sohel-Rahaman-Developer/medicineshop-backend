@@ -118,6 +118,7 @@ const shopSchema = new Schema(
 
 shopSchema.index({ gstin: 1 }, { sparse: true });
 shopSchema.index({ lastActiveAt: -1, _id: -1 });
+shopSchema.index({ createdAt: -1, _id: -1 });
 shopSchema.index({ mainShopId: 1 }, { partialFilterExpression: { mainShopId: { $type: 'objectId' } } });
 shopSchema.index({ referralCode: 1 }, { unique: true, partialFilterExpression: { referralCode: { $type: 'string' } } });
 shopSchema.index({ publicCode: 1 }, { unique: true, partialFilterExpression: { publicCode: { $type: 'string' } } });

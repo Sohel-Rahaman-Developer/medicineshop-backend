@@ -19,7 +19,7 @@ import type { Actor } from '../user/actor';
 import { PlanModel, PlatformCounterModel, SubscriptionPaymentModel, WebhookEventModel } from './billing.model';
 import { billingInfo, gateway } from './gateway';
 import { SubscriptionModel, graceEndOf, planAt, statusAt, type PlanState } from './subscription.model';
-import { priceFor } from './terms';
+import { priceFor, pricesOf } from './terms';
 import { allFeatures, type Tier } from './features';
 import { packageOfPlan, packages, type Package } from './plan-access';
 import { logger } from '../../config/logger';
@@ -76,13 +76,13 @@ export function shapePayment(p: PaymentRow) {
 
 /** The plans at this shop's own prices (PLAN §36.1) — the list price shows beside its own. */
 export async function plansFor(shopId: Types.ObjectId, now = new Date()) {
-  const list = await plans();
-  return Promise.all(list.map(async (p) => {
-    const f = await priceFor(shopId, p.code, p.price, now);
+  const [list, price] = await Promise.all([plans(), pricesOf(shopId, now)]);
+  return list.map((p) => {
+    const f = price(p.code, p.price);
     // A shop's own price is GST-inclusive like the list price; its base is worked back for the "+ GST" line.
     const basePrice = f.own || f.price !== p.price ? rhu(f.price * 100, 118) : p.basePrice;
     return { ...p, price: f.price, basePrice, listPrice: p.price, ownPrice: f.own, upcoming: f.upcoming, perMonth: Math.round(f.price / p.months), basePerMonth: Math.round(basePrice / p.months) };
-  }));
+  });
 }
 
 const planName = async (code: string) => (code === 'trial' ? 'Free trial' : code === 'demo' ? 'Demo shop · free for life' : ((await PlanModel.findOne({ code }).select('name').lean())?.name ?? code));

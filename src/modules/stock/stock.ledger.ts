@@ -21,73 +21,104 @@ export interface MoveMeta {
   at: Date;
 }
 
+const gone = () => AppError.conflict('Not enough stock in this batch. Someone may have just used it — reload and try again.');
+
+const entryOf = (shopId: Types.ObjectId, m: { productId: Types.ObjectId; batchId: Types.ObjectId; qty: number; before: number; cost: number }, meta: MoveMeta) => ({
+  shopId,
+  fy: fyOf(meta.at),
+  productId: m.productId,
+  batchId: m.batchId,
+  type: meta.type,
+  quantity: m.qty,
+  balanceBefore: m.before,
+  balanceAfter: m.before + m.qty,
+  costPerBaseUnit: m.cost,
+  refType: meta.refType,
+  refId: meta.refId,
+  refNumber: meta.refNumber,
+  reason: meta.reason,
+  rackFrom: meta.rackFrom,
+  rackTo: meta.rackTo,
+  userId: meta.actor.id,
+  userName: meta.actor.name,
+  at: meta.at,
+});
+
 /**
- * The only writer of Batch.quantity (PLAN §12). The `quantity >= need` filter is the lock: two
+ * With applyMoves below, the only writer of Batch.quantity (PLAN §12). The `quantity >= need` filter is the lock: two
  * requests can't both take the last strip — the second one finds nothing and gets a 409.
  */
 export async function applyMove(shopId: Types.ObjectId, batchId: Types.ObjectId, qty: number, meta: MoveMeta, session: ClientSession) {
   const filter = qty < 0 ? { shopId, _id: batchId, quantity: { $gte: -qty } } : { shopId, _id: batchId };
   const before = await BatchModel.findOneAndUpdate(filter, { $inc: { quantity: qty } }, { session, returnDocument: 'before' }).lean();
-  if (!before) throw AppError.conflict('Not enough stock in this batch. Someone may have just used it — reload and try again.');
-  await MovementModel.create(
-    [
-      {
-        shopId,
-        fy: fyOf(meta.at),
-        productId: before.productId,
-        batchId,
-        type: meta.type,
-        quantity: qty,
-        balanceBefore: before.quantity,
-        balanceAfter: before.quantity + qty,
-        costPerBaseUnit: before.costPerBaseUnit,
-        refType: meta.refType,
-        refId: meta.refId,
-        refNumber: meta.refNumber,
-        reason: meta.reason,
-        rackFrom: meta.rackFrom,
-        rackTo: meta.rackTo,
-        userId: meta.actor.id,
-        userName: meta.actor.name,
-        at: meta.at,
-      },
-    ],
-    { session },
-  );
+  if (!before) throw gone();
+  await MovementModel.create([entryOf(shopId, { productId: before.productId, batchId, qty, before: before.quantity, cost: before.costPerBaseUnit }, meta)], { session });
   return { before: before.quantity, after: before.quantity + qty, productId: before.productId };
 }
 
-async function rollupFor(shopId: Types.ObjectId, productId: Types.ObjectId, now: Date, session?: ClientSession) {
-  const product = await ProductModel.findOne({ shopId, _id: productId }).select('reorderLevel units stock.rev').session(session ?? null).lean();
-  if (!product) return null;
-  const batches = await BatchModel.find({ shopId, productId, status: { $ne: 'returned' } })
-    .select('quantity status expiryDate receivedAt costPerBaseUnit mrp')
-    .session(session ?? null)
-    .lean<BatchLike[]>();
-  const pack = salePack(product.units as Units);
-  return { rev: product.stock.rev, stock: rollup(batches, { reorderLevel: product.reorderLevel, salePack: pack }, now) };
+export interface Move {
+  batchId: Types.ObjectId;
+  qty: number;
+  meta: MoveMeta;
+  /** Cost for the ledger line, when a later move in the same list changes the batch's cost. */
+  cost?: number;
 }
 
-/** Rewrites product rollups inside the caller's transaction; a concurrent change makes the transaction retry. */
-export async function refreshRollups(shopId: Types.ObjectId, productIds: Types.ObjectId[], session: ClientSession, now = new Date()) {
-  for (const id of productIds) {
-    const r = await rollupFor(shopId, id, now, session);
-    if (!r) continue;
-    await ProductModel.updateOne({ shopId, _id: id }, { $set: { stock: { ...r.stock, rev: r.rev + 1 } } }, { session });
-  }
+/**
+ * Many moves of one entry in three round trips, however long the bill. The same lock: each batch's update is pinned to
+ * the quantity just read, and a bill running beside it makes the transaction start again. Gives each batch's quantity after.
+ */
+export async function applyMoves(shopId: Types.ObjectId, moves: Move[], session: ClientSession): Promise<Map<string, number>> {
+  const [only] = moves;
+  if (!only) return new Map();
+  if (moves.length === 1) return new Map([[String(only.batchId), (await applyMove(shopId, only.batchId, only.qty, only.meta, session)).after]]);
+  const ids = [...new Set(moves.map((m) => String(m.batchId)))];
+  const rows = await BatchModel.find({ shopId, _id: { $in: ids } }).select('productId quantity costPerBaseUnit').session(session).lean();
+  const byId = new Map(rows.map((b) => [String(b._id), b]));
+  const after = new Map(rows.map((b) => [String(b._id), b.quantity]));
+  const entries = moves.map((m) => {
+    const key = String(m.batchId);
+    const b = byId.get(key);
+    const before = after.get(key);
+    if (!b || before === undefined || (m.qty < 0 && before < -m.qty)) throw gone();
+    after.set(key, before + m.qty);
+    return entryOf(shopId, { productId: b.productId, batchId: b._id, qty: m.qty, before, cost: m.cost ?? b.costPerBaseUnit }, m.meta);
+  });
+  const res = await BatchModel.bulkWrite(
+    rows.map((b) => ({ updateOne: { filter: { shopId, _id: b._id, quantity: b.quantity }, update: { $inc: { quantity: (after.get(String(b._id)) ?? b.quantity) - b.quantity } } } })),
+    { session },
+  );
+  if (res.matchedCount !== rows.length) throw gone();
+  await MovementModel.insertMany(entries, { session });
+  return after;
+}
+
+/** Batches emptied by going back to the supplier are done with. */
+export async function markReturned(shopId: Types.ObjectId, after: Map<string, number>, session: ClientSession) {
+  const empty = [...after].filter(([, left]) => left === 0).map(([id]) => id);
+  if (empty.length) await BatchModel.updateMany({ shopId, _id: { $in: empty } }, { $set: { status: 'returned' } }, { session });
 }
 
 const staleIds = async (shopId: Types.ObjectId, now: Date) => (await ProductModel.find({ shopId, 'stock.validUntil': { $lt: now } }).select('_id').limit(500).lean()).map((p) => p._id);
 
-/** Many stale rollups in three round trips (products, their batches, one bulk write) — month end can make hundreds stale. */
-async function refreshIds(shopId: Types.ObjectId, ids: Types.ObjectId[], now: Date) {
+/** Many rollups in three round trips: the products, their batches, one bulk write. Reads can't run side by side in a transaction. */
+async function refreshIds(shopId: Types.ObjectId, ids: Types.ObjectId[], now: Date, session?: ClientSession) {
   if (!ids.length) return;
-  const [products, batches] = await Promise.all([
-    ProductModel.find({ shopId, _id: { $in: ids } }).select('reorderLevel units stock.rev').lean(),
-    BatchModel.find({ shopId, productId: { $in: ids }, status: { $ne: 'returned' } }).select('productId quantity status expiryDate receivedAt costPerBaseUnit mrp').lean<(BatchLike & { productId: Types.ObjectId })[]>(),
-  ]);
+  const readProducts = () => ProductModel.find({ shopId, _id: { $in: ids } }).select('reorderLevel units stock.rev').session(session ?? null).lean();
+  const readBatches = () =>
+    BatchModel.find({ shopId, productId: { $in: ids }, status: { $ne: 'returned' } })
+      .select('productId quantity status expiryDate receivedAt costPerBaseUnit mrp')
+      .session(session ?? null)
+      .lean<(BatchLike & { productId: Types.ObjectId })[]>();
+  const [products, batches] = session ? [await readProducts(), await readBatches()] : await Promise.all([readProducts(), readBatches()]);
+  if (!products.length) return;
   const byProduct = new Map<string, BatchLike[]>();
-  for (const b of batches) byProduct.set(String(b.productId), [...(byProduct.get(String(b.productId)) ?? []), b]);
+  for (const b of batches) {
+    const key = String(b.productId);
+    const list = byProduct.get(key);
+    if (list) list.push(b);
+    else byProduct.set(key, [b]);
+  }
   await ProductModel.bulkWrite(
     products.map((p) => ({
       updateOne: {
@@ -95,8 +126,13 @@ async function refreshIds(shopId: Types.ObjectId, ids: Types.ObjectId[], now: Da
         update: { $set: { stock: { ...rollup(byProduct.get(String(p._id)) ?? [], { reorderLevel: p.reorderLevel, salePack: salePack(p.units as Units) }, now), rev: p.stock.rev + 1 } } },
       },
     })),
-    { ordered: false },
+    { ordered: false, session },
   );
+}
+
+/** Rewrites product rollups inside the caller's transaction; a concurrent change makes the transaction retry. */
+export async function refreshRollups(shopId: Types.ObjectId, productIds: Types.ObjectId[], session: ClientSession, now = new Date()) {
+  await refreshIds(shopId, productIds, now, session);
 }
 
 /** Expiry only happens at month end, so a rollup goes stale only when its next sellable batch expires. */
@@ -113,7 +149,12 @@ export async function freshRead<T>(shopId: Types.ObjectId, read: () => Promise<T
 }
 
 /** Rack codes are free text (PLAN §11); an unknown one joins the rack master so it autocompletes next time. */
-export async function ensureRack(shopId: Types.ObjectId, code: string, storageType: StorageType, session: ClientSession) {
-  if (!code) return;
-  await RackModel.updateOne({ shopId, code }, { $setOnInsert: { shopId, code, name: '', storageType, isActive: true } }, { upsert: true, session });
+export async function ensureRacks(shopId: Types.ObjectId, racks: { code: string; storageType: string }[], session: ClientSession) {
+  const types = new Map<string, StorageType>();
+  for (const r of racks) if (r.code && !types.has(r.code)) types.set(r.code, r.storageType === 'COLD' ? 'COLD' : 'NORMAL');
+  if (!types.size) return;
+  await RackModel.bulkWrite(
+    [...types].map(([code, storageType]) => ({ updateOne: { filter: { shopId, code }, update: { $setOnInsert: { shopId, code, name: '', storageType, isActive: true } }, upsert: true } })),
+    { session },
+  );
 }

@@ -38,7 +38,8 @@ const batchSchema = new Schema(
 
 batchSchema.index({ shopId: 1, productId: 1, expiryDate: 1 });
 batchSchema.index({ shopId: 1, productId: 1, batchNumberUpper: 1, expiryDate: 1 });
-batchSchema.index({ shopId: 1, expiryDate: 1, status: 1 });
+batchSchema.index({ shopId: 1, expiryDate: 1, _id: 1 });
+batchSchema.index({ shopId: 1, supplierId: 1, expiryDate: 1, _id: 1 });
 batchSchema.index({ shopId: 1, rack: 1 });
 batchSchema.plugin(tenantScoped);
 

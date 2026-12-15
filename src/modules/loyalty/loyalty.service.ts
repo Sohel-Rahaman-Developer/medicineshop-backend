@@ -270,9 +270,10 @@ export async function birthdays(t: TenantContext, now: Date) {
     .select('name')
     .lean();
   const yearStart = new Date(Date.UTC(ist.getUTCFullYear(), 0, 1) - 5.5 * 60 * 60 * 1000);
+  const had = new Set((await LoyaltyModel.distinct('customerId', { shopId: t.shopId, customerId: { $in: people.map((c) => c._id) }, type: 'BIRTHDAY', createdAt: { $gte: yearStart } })).map(String));
   let n = 0;
   for (const c of people) {
-    if (await LoyaltyModel.exists({ shopId: t.shopId, customerId: c._id, type: 'BIRTHDAY', createdAt: { $gte: yearStart } })) continue;
+    if (had.has(String(c._id))) continue;
     await inTransaction((session) => post(t, c, { type: 'BIRTHDAY', points: r.birthdayBonusPoints, refType: 'BIRTHDAY', reason: 'Happy birthday', actor: { name: 'System' }, at: now }, r, session));
     n++;
   }

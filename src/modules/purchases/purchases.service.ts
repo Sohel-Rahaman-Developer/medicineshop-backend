@@ -8,14 +8,14 @@ import { istYmd } from '../../utils/date';
 import { fyOf } from '../../utils/fy';
 import { inr } from '../../utils/money';
 import { conv, salePack, type Units } from '../../utils/units';
-import { audit } from '../audit/audit.model';
+import { audit, auditMany } from '../audit/audit.model';
 import { nextNumber } from '../counters/counter.model';
 import { ProductModel } from '../products/product.model';
 import { sellChange } from '../products/products.service';
 import { BatchModel } from '../stock/batch.model';
-import { applyMove, refreshRollups } from '../stock/stock.ledger';
+import { applyMoves, markReturned, type MoveMeta, refreshRollups } from '../stock/stock.ledger';
 import { lotOf } from '../stock/stock.domain';
-import { mergeTarget, mrpDiffers, receiveBatch } from '../stock/stock.service';
+import { lotKey, mergeTargets, mrpDiffers, receiveBatches, type Receipt } from '../stock/stock.service';
 import { chargeInvoice, credit, reverseInvoice } from '../suppliers/supplier.ledger';
 import { SupplierModel } from '../suppliers/supplier.model';
 import { refundIn } from '../suppliers/suppliers.service';
@@ -31,29 +31,45 @@ const lineError = (i: number, message: string) => AppError.validation(message, [
 
 /** Everything the entry screen pre-fills for a product: last purchase, last MRP and batches the merge rule would hit. */
 export async function lineInfo(t: TenantContext, productId: string) {
-  const p = await ProductModel.findOne({ shopId: t.shopId, _id: oid(productId) }).select('name company units gstRate defaultRack storageType isActive scheduleType noExpiry sellPrice').lean();
-  if (!p) throw AppError.notFound('Product not found');
-  const [last] = await PurchaseModel.aggregate<{ line: { rate: number; unit: string; discountPercent: number; gstRate: number; mrp: number; rack: string }; supplierName: string; invoiceDate: Date }>([
-    { $match: { shopId: t.shopId, status: 'active', 'lines.productId': p._id } },
-    { $sort: { invoiceDate: -1, createdAt: -1 } },
-    { $limit: 1 },
-    { $project: { supplierName: 1, invoiceDate: 1, line: { $first: { $filter: { input: '$lines', cond: { $eq: ['$$this.productId', p._id] } } } } } },
+  const [one] = await lineInfos(t, [productId]);
+  if (!one) throw AppError.notFound('Product not found');
+  return one;
+}
+
+/** The same for every line of a bill at once; a product not found is left out. */
+export async function lineInfos(t: TenantContext, productIds: string[]) {
+  const ids = [...new Set(productIds)].map(oid);
+  const [products, lasts, batches] = await Promise.all([
+    ProductModel.find({ shopId: t.shopId, _id: { $in: ids } }).select('name company units gstRate defaultRack storageType isActive scheduleType noExpiry sellPrice').lean(),
+    PurchaseModel.aggregate<{ _id: Types.ObjectId; line: { rate: number; unit: string; discountPercent: number; gstRate: number; mrp: number; rack: string }; supplierName: string; invoiceDate: Date }>([
+      { $match: { shopId: t.shopId, status: 'active', 'lines.productId': { $in: ids } } },
+      { $project: { supplierName: 1, invoiceDate: 1, createdAt: 1, lines: { $filter: { input: '$lines', cond: { $in: ['$$this.productId', ids] } } } } },
+      { $unwind: { path: '$lines', includeArrayIndex: 'at' } },
+      { $sort: { invoiceDate: -1, createdAt: -1, at: 1 } },
+      { $group: { _id: '$lines.productId', supplierName: { $first: '$supplierName' }, invoiceDate: { $first: '$invoiceDate' }, line: { $first: '$lines' } } },
+    ]),
+    BatchModel.aggregate<{ _id: Types.ObjectId; latest: { mrp: number; minPrice?: number }; batches: { _id: Types.ObjectId; batchNumber: string; expiryDate: Date; mrp: number; quantity: number; status: string }[] }>([
+      { $match: { shopId: t.shopId, productId: { $in: ids } } },
+      { $sort: { receivedAt: -1, _id: -1 } },
+      { $group: { _id: '$productId', latest: { $first: { mrp: '$mrp', minPrice: '$minPrice' } }, batches: { $push: { _id: '$_id', batchNumber: '$batchNumber', expiryDate: '$expiryDate', mrp: '$mrp', quantity: '$quantity', status: '$status' } } } },
+      { $project: { latest: 1, batches: { $slice: [{ $filter: { input: '$batches', cond: { $ne: ['$$this.status', 'returned'] } } }, 60] } } },
+    ]),
   ]);
-  const batches = await BatchModel.find({ shopId: t.shopId, productId: p._id, status: { $ne: 'returned' } })
-    .sort({ receivedAt: -1, _id: -1 })
-    .select('batchNumber expiryDate mrp quantity receivedAt')
-    .limit(60)
-    .lean();
-  const latest = await BatchModel.findOne({ shopId: t.shopId, productId: p._id }).sort({ receivedAt: -1, _id: -1 }).select('mrp minPrice').lean();
-  return {
-    product: { id: String(p._id), name: p.name, company: p.company, units: unitsBrief(p.units as Units), gstRate: p.gstRate, defaultRack: p.defaultRack, storageType: p.storageType, isActive: p.isActive, scheduleType: p.scheduleType, noExpiry: p.noExpiry, sellPrice: p.sellPrice ?? null },
-    last: last
-      ? { rate: last.line.rate, unit: last.line.unit, discountPercent: last.line.discountPercent, gstRate: last.line.gstRate, mrp: last.line.mrp, rack: last.line.rack, supplierName: last.supplierName, invoiceDate: last.invoiceDate }
-      : null,
-    lastMrp: latest?.mrp ?? null,
-    lastMinPrice: latest?.minPrice ?? null,
-    batches: batches.map((b) => ({ id: String(b._id), batchNumber: b.batchNumber, expiryDate: b.expiryDate, mrp: b.mrp, quantity: b.quantity })),
-  };
+  const lastOf = new Map(lasts.map((x) => [String(x._id), x]));
+  const stockOf = new Map(batches.map((x) => [String(x._id), x]));
+  return products.map((p) => {
+    const last = lastOf.get(String(p._id));
+    const stock = stockOf.get(String(p._id));
+    return {
+      product: { id: String(p._id), name: p.name, company: p.company, units: unitsBrief(p.units as Units), gstRate: p.gstRate, defaultRack: p.defaultRack, storageType: p.storageType, isActive: p.isActive, scheduleType: p.scheduleType, noExpiry: p.noExpiry, sellPrice: p.sellPrice ?? null },
+      last: last
+        ? { rate: last.line.rate, unit: last.line.unit, discountPercent: last.line.discountPercent, gstRate: last.line.gstRate, mrp: last.line.mrp, rack: last.line.rack, supplierName: last.supplierName, invoiceDate: last.invoiceDate }
+        : null,
+      lastMrp: stock?.latest.mrp ?? null,
+      lastMinPrice: stock?.latest.minPrice ?? null,
+      batches: (stock?.batches ?? []).map((b) => ({ id: String(b._id), batchNumber: b.batchNumber, expiryDate: b.expiryDate, mrp: b.mrp, quantity: b.quantity })),
+    };
+  });
 }
 
 export async function create(t: TenantContext, actor: Actor, input: PurchaseInput, ip?: string) {
@@ -75,8 +91,6 @@ export async function savePurchase(t: TenantContext, actor: Actor, input: Purcha
   const products = await ProductModel.find({ shopId: t.shopId, _id: { $in: ids } }).session(session).lean();
   const byId = new Map(products.map((p) => [String(p._id), p]));
   const seen = new Set<string>();
-  const lastMrp = new Map<string, number>();
-  const conflicts = [];
   const lots: { batchNumber: string; expiry: Date }[] = [];
   const lotDay = istYmd(input.invoiceDate);
   for (const [i, l] of input.lines.entries()) {
@@ -92,13 +106,19 @@ export async function savePurchase(t: TenantContext, actor: Actor, input: Purcha
     const key = `${l.productId}|${lot.batchNumber.toUpperCase()}|${String(lot.expiry.getTime())}`;
     if (seen.has(key)) throw lineError(i, `Line ${String(i + 1)}: ${p.name} batch ${lot.batchNumber} is listed twice — put it on one line`);
     seen.add(key);
-    if (!lastMrp.has(l.productId)) {
-      const latest = await BatchModel.findOne({ shopId: t.shopId, productId: p._id }).sort({ receivedAt: -1, _id: -1 }).select('mrp').session(session).lean();
-      if (latest) lastMrp.set(l.productId, latest.mrp);
-    }
-    const same = l.mrpChoice ? null : await mergeTarget(t.shopId, p._id, lot.batchNumber, lot.expiry, session);
-    if (same && same.mrp !== l.mrp) conflicts.push({ index: i, productName: p.name, batch: { id: String(same._id), batchNumber: same.batchNumber, mrp: same.mrp }, mrp: l.mrp });
   }
+  const latest = await BatchModel.aggregate<{ _id: Types.ObjectId; mrp: number }>([
+    { $match: { shopId: t.shopId, productId: { $in: ids } } },
+    { $sort: { receivedAt: -1, _id: -1 } },
+    { $group: { _id: '$productId', mrp: { $first: '$mrp' } } },
+  ]).session(session);
+  const lastMrp = new Map(latest.map((x) => [String(x._id), x.mrp]));
+  const unsaid = input.lines.flatMap((l, i) => (l.mrpChoice ? [] : [{ i, l, lot: lots[i] }]));
+  const onShelf = await mergeTargets(t.shopId, unsaid.map(({ l, lot }) => ({ productId: oid(l.productId), batchNumber: lot?.batchNumber ?? '' })), session);
+  const conflicts = unsaid.flatMap(({ i, l, lot }) => {
+    const same = lot && onShelf.get(lotKey(l.productId, lot.batchNumber, lot.expiry));
+    return same && same.mrp !== l.mrp ? [{ index: i, productName: byId.get(l.productId)?.name ?? '', batch: { id: String(same._id), batchNumber: same.batchNumber, mrp: same.mrp }, mrp: l.mrp }] : [];
+  });
   const first = conflicts[0];
   if (first) {
     const b = { _id: oid(first.batch.id), batchNumber: first.batch.batchNumber, expiryDate: lots[first.index]?.expiry ?? now, mrp: first.batch.mrp };
@@ -109,25 +129,25 @@ export async function savePurchase(t: TenantContext, actor: Actor, input: Purcha
   const number = await nextNumber(t.shopId, 'purchase', now, session);
   const lines = [];
   const mrpChanges = [];
-  for (const [i, l] of input.lines.entries()) {
+  const work = input.lines.map((l, i) => {
     const p = byId.get(l.productId);
     const lot = lots[i];
     if (!p || !lot) throw AppError.internal();
-    const u = p.units as Units;
-    const c = conv(u, l.unit);
+    const c = conv(p.units as Units, l.unit);
     const calc = purchaseLine({ quantity: l.quantity, freeQuantity: l.freeQuantity, rate: l.rate, discountPercent: l.discountPercent, gstRate: l.gstRate, conv: c });
-    const got = await receiveBatch(
-      t.shopId,
+    const receipt: Receipt = {
       p,
-      { batchNumber: lot.batchNumber, expiry: lot.expiry, mfg: l.mfg, mrp: l.mrp, minPrice: l.minPrice, rack: l.rack, mrpChoice: l.mrpChoice },
-      { source: 'purchase', quantity: calc.baseQty, freeQuantity: calc.freeBase, purchaseRate: l.rate, purchaseUnit: l.unit, costPerBaseUnit: calc.costPerBaseUnit, supplierId: sup._id, purchaseId, invoiceNumber: input.invoiceNumber, refNumber: number },
-      actor,
-      session,
-      now,
-    );
+      input: { batchNumber: lot.batchNumber, expiry: lot.expiry, mfg: l.mfg, mrp: l.mrp, minPrice: l.minPrice, rack: l.rack, mrpChoice: l.mrpChoice },
+      src: { source: 'purchase', quantity: calc.baseQty, freeQuantity: calc.freeBase, purchaseRate: l.rate, purchaseUnit: l.unit, costPerBaseUnit: calc.costPerBaseUnit, supplierId: sup._id, purchaseId, invoiceNumber: input.invoiceNumber, refNumber: number },
+    };
+    return { l, p, lot, c, calc, receipt };
+  });
+  const received = await receiveBatches(t.shopId, work.map((w) => w.receipt), actor, session, now);
+  for (const [i, { l, p, lot, c, calc }] of work.entries()) {
+    const got = received[i];
+    if (!got) throw AppError.internal();
     const before = got.how === 'merged' ? got.mrpBefore : (lastMrp.get(l.productId) ?? null);
     if (before !== null && before !== l.mrp) mrpChanges.push({ productId: p._id, productName: p.name, batchNumber: got.batchNumber, from: before, to: l.mrp });
-    const batch = await BatchModel.findOne({ shopId: t.shopId, _id: oid(got.batchId) }).select('rack').session(session).lean();
     lines.push({
       productId: p._id,
       productName: p.name,
@@ -156,7 +176,7 @@ export async function savePurchase(t: TenantContext, actor: Actor, input: Purcha
       sellPrice: l.sellPrice ?? undefined,
       landingPerUnit: calc.landingPerUnit,
       costPerBaseUnit: calc.costPerBaseUnit,
-      rack: batch?.rack ?? '',
+      rack: got.rack,
       how: got.how,
     });
   }
@@ -212,12 +232,14 @@ export async function savePurchase(t: TenantContext, actor: Actor, input: Purcha
   }
   // New stock may bring a new sell price: one per product, the last line wins.
   const sells = new Map(input.lines.filter((l) => l.sellPrice !== undefined).map((l) => [l.productId, l.sellPrice ?? null]));
-  for (const [id, price] of sells) {
+  const priced = [...sells].flatMap(([id, price]) => {
     const p = byId.get(id);
     const change = p ? sellChange(p.sellPrice, price) : null;
-    if (!p || !change) continue;
-    await ProductModel.updateOne({ shopId: t.shopId, _id: p._id }, { ...(price ? { $set: { sellPrice: price, sellPriceAt: now } } : { $set: { sellPriceAt: now }, $unset: { sellPrice: 1 } }), $inc: { version: 1 } }, { session });
-    await audit({ shopId: t.shopId, userId: actor.id, userName: actor.name, action: 'update', module: 'products', entityId: id, entityName: p.name, text: `${actor.name} changed ${p.name}: ${change} (purchase ${number})`, ip }, session);
+    return p && change ? [{ p, price, change }] : [];
+  });
+  if (priced.length) {
+    await ProductModel.bulkWrite(priced.map(({ p, price }) => ({ updateOne: { filter: { shopId: t.shopId, _id: p._id }, update: { ...(price ? { $set: { sellPrice: price, sellPriceAt: now } } : { $set: { sellPriceAt: now }, $unset: { sellPrice: 1 } }), $inc: { version: 1 } } } })), { session });
+    await auditMany(priced.map(({ p, change }) => ({ shopId: t.shopId, userId: actor.id, userName: actor.name, action: 'update', module: 'products', entityId: String(p._id), entityName: p.name, text: `${actor.name} changed ${p.name}: ${change} (purchase ${number})`, ip })), session);
   }
   await refreshRollups(t.shopId, ids, session, now);
   await audit(
@@ -291,6 +313,7 @@ const dayEnd = (d: Date) => new Date(d.getTime() + DAY - 1);
 export async function list(t: TenantContext, q: PurchaseListQuery) {
   const filter: Record<string, unknown> = { shopId: t.shopId };
   if (q.supplierId) filter.supplierId = oid(q.supplierId);
+  if (q.status) filter.status = q.status;
   if (q.paymentStatus) Object.assign(filter, { paymentStatus: q.paymentStatus, status: 'active' });
   if (q.from || q.to) filter.invoiceDate = { ...(q.from ? { $gte: q.from } : {}), ...(q.to ? { $lte: dayEnd(q.to) } : {}) };
   const sort = { field: 'invoiceDate', dir: -1 as const };
@@ -407,10 +430,8 @@ async function cancelIn(t: TenantContext, actor: Actor, id: string, reason: stri
     const batches = await BatchModel.find({ shopId: t.shopId, _id: { $in: p.lines.map((l) => l.batchId) } }).session(session).lean();
     if (!cancellable(p.lines, batches, p._id)) throw AppError.conflict('Some of its stock is already sold, moved or merged. Use a purchase return for what is left.', { reason: 'STOCK_USED' });
 
-    for (const l of p.lines) {
-      const moved = await applyMove(t.shopId, l.batchId, -l.quantityInBase, { type: 'PURCHASE_CANCEL', refType: 'PURCHASE_CANCEL', refId: p._id, refNumber: p.purchaseNumber, reason, actor, at: now }, session);
-      if (moved.after === 0) await BatchModel.updateOne({ shopId: t.shopId, _id: l.batchId }, { $set: { status: 'returned' } }, { session });
-    }
+    const move: MoveMeta = { type: 'PURCHASE_CANCEL', refType: 'PURCHASE_CANCEL', refId: p._id, refNumber: p.purchaseNumber, reason, actor, at: now };
+    await markReturned(t.shopId, await applyMoves(t.shopId, p.lines.map((l) => ({ batchId: l.batchId, qty: -l.quantityInBase, meta: move })), session), session);
     const res = await PurchaseModel.updateOne(
       { shopId: t.shopId, _id: p._id, status: 'active' },
       { $set: { status: 'cancelled', cancelReason: reason, cancelledBy: actor.name, cancelledAt: now, dueAmount: 0, advanceLeft: p.paidAmount } },
@@ -457,14 +478,11 @@ export async function undo(t: TenantContext, actor: Actor, id: string, mayAny: b
       await refundIn(t, actor, String(p.supplierId), { clientRequestId: `undo-${id}`, amount: p.paidAmount, mode, toDrawer: mode === 'CASH' && paid?.fromDrawer === true, reference: '', notes: `Undo of ${p.purchaseNumber}` }, session, ip);
       moneyBack = p.paidAmount;
     }
-    let putAway = 0;
-    for (const pid of p.madeProductIds) {
-      if (await BatchModel.exists({ shopId: t.shopId, productId: pid, status: { $ne: 'returned' } }).session(session)) continue;
-      const made = await ProductModel.findOneAndUpdate({ shopId: t.shopId, _id: pid, isActive: true }, { $set: { isActive: false }, $inc: { version: 1 } }, { session }).select('name').lean();
-      if (!made) continue;
-      putAway += 1;
-      await audit({ shopId: t.shopId, userId: actor.id, userName: actor.name, action: 'update', module: 'products', entityId: String(pid), entityName: made.name, text: `${actor.name} put away ${made.name} — added by ${p.purchaseNumber}, which was undone`, ip }, session);
-    }
+    const kept = await BatchModel.distinct('productId', { shopId: t.shopId, productId: { $in: p.madeProductIds }, status: { $ne: 'returned' } }).session(session);
+    const going = await ProductModel.find({ shopId: t.shopId, _id: { $in: p.madeProductIds, $nin: kept }, isActive: true }).select('name').session(session).lean();
+    if (going.length) await ProductModel.updateMany({ shopId: t.shopId, _id: { $in: going.map((x) => x._id) } }, { $set: { isActive: false }, $inc: { version: 1 } }, { session });
+    await auditMany(going.map((x) => ({ shopId: t.shopId, userId: actor.id, userName: actor.name, action: 'update' as const, module: 'products', entityId: String(x._id), entityName: x.name, text: `${actor.name} put away ${x.name} — added by ${p.purchaseNumber}, which was undone`, ip })), session);
+    const putAway = going.length;
     return { ...out, moneyBack, putAway };
   });
 }

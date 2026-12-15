@@ -23,7 +23,7 @@ import { mailState } from '../../services/mail-health';
 import { JobRunModel } from '../notifications/jobs';
 import { signalSummary } from '../../services/monitor';
 import { WebhookEventModel } from '../subscription/billing.model';
-import { SubscriptionModel, statusAt } from '../subscription/subscription.model';
+import { SUBSCRIPTION_STATUSES, SubscriptionModel, statusAt, statusFilter, type SubscriptionStatus } from '../subscription/subscription.model';
 import { UserModel } from '../user/user.model';
 import { ADMIN_ROLES, AdminAuditModel, AdminUserModel, PlatformSettingsModel, type AdminRole } from './admin.model';
 import type { AdminActor } from './admin-auth';
@@ -41,15 +41,18 @@ export async function log(a: AdminActor, action: string, reason: string, text: s
 }
 
 export async function overview(now = new Date()) {
-  const [shops, subs, paid, failed] = await Promise.all([
+  // The demo shop is not a customer; `soon` = live now and over within 7 days.
+  const real = (f: Record<string, unknown>) => ({ $and: [{ planCode: { $ne: 'demo' } }, f] });
+  const soon = { planCode: { $ne: 'demo' }, status: { $ne: 'cancelled' }, endDate: { $gt: now, $lt: new Date(now.getTime() + 7 * DAY) } } as const;
+  const [shops, statuses, endingSoon, ending, paid, failed] = await Promise.all([
     ShopModel.countDocuments({ demo: { $ne: true } }),
-    SubscriptionModel.find({ planCode: { $ne: 'demo' } }).setOptions(ALL).select('shopId status planCode endDate').lean(),
+    Promise.all(SUBSCRIPTION_STATUSES.map((s) => SubscriptionModel.countDocuments(real(statusFilter(s, now))).setOptions(ALL))),
+    SubscriptionModel.countDocuments(soon).setOptions(ALL),
+    SubscriptionModel.find(soon).setOptions(ALL).sort({ endDate: 1 }).limit(8).select('shopId status planCode endDate').lean(),
     SubscriptionPaymentModel.aggregate<{ total: number; n: number }>([{ $match: { status: 'paid', paidAt: { $gte: new Date(now.getTime() - 30 * DAY) } } }, { $group: { _id: null, total: { $sum: '$amount' }, n: { $sum: 1 } } }]),
     SubscriptionPaymentModel.countDocuments({ status: 'failed', createdAt: { $gte: new Date(now.getTime() - 7 * DAY) } }),
   ]);
-  const by: Record<string, number> = { trial: 0, active: 0, grace: 0, expired: 0, cancelled: 0 };
-  for (const s of subs) by[statusAt(s, now)] = (by[statusAt(s, now)] ?? 0) + 1;
-  const ending = subs.filter((s) => ['trial', 'active'].includes(statusAt(s, now)) && s.endDate.getTime() - now.getTime() < 7 * DAY).sort((x, y) => x.endDate.getTime() - y.endDate.getTime());
+  const by = Object.fromEntries(SUBSCRIPTION_STATUSES.map((s, i) => [s, statuses[i] ?? 0]));
   // 30 IST days, oldest first: money in and new shops per day, for the overview chart.
   const IST = 5.5 * 60 * 60 * 1000;
   const from = new Date(now.getTime() - 29 * DAY);
@@ -58,7 +61,7 @@ export async function overview(now = new Date()) {
     SubscriptionPaymentModel.aggregate<{ _id: string; total: number }>([{ $match: { status: 'paid', paidAt: { $gte: from } } }, { $group: { _id: dayOf('$paidAt'), total: { $sum: '$amount' } } }]),
     ShopModel.aggregate<{ _id: string; n: number }>([{ $match: { createdAt: { $gte: from }, demo: { $ne: true } } }, { $group: { _id: dayOf('$createdAt'), n: { $sum: 1 } } }]),
     SubscriptionPaymentModel.find({ status: 'paid' }).setOptions(ALL).sort({ paidAt: -1 }).limit(6).select('shopId planName amount paidAt invoiceNumber').lean(),
-    ShopModel.find({ _id: { $in: ending.slice(0, 8).map((e) => e.shopId) } }).select('name').lean(),
+    ShopModel.find({ _id: { $in: ending.map((e) => e.shopId) } }).select('name').lean(),
   ]);
   const recentNames = await ShopModel.find({ _id: { $in: recent.map((r) => r.shopId) } }).select('name').lean();
   const name = (list: { _id: Types.ObjectId; name: string }[], id: Types.ObjectId) => list.find((x) => x._id.equals(id))?.name ?? '';
@@ -69,13 +72,13 @@ export async function overview(now = new Date()) {
   return {
     shops,
     byStatus: by,
-    endingSoon: ending.length,
+    endingSoon,
     paid30: paid[0]?.total ?? 0,
     payments30: paid[0]?.n ?? 0,
     failed7: failed,
     trend,
     recent: recent.map((r) => ({ id: String(r._id), shopId: String(r.shopId), shopName: name(recentNames, r.shopId), planName: r.planName, amount: r.amount, invoiceNumber: r.invoiceNumber ?? null, paidAt: r.paidAt ?? null })),
-    ending: ending.slice(0, 8).map((e) => ({ shopId: String(e.shopId), shopName: name(endingNames, e.shopId), status: statusAt(e, now), endDate: e.endDate })),
+    ending: ending.map((e) => ({ shopId: String(e.shopId), shopName: name(endingNames, e.shopId), status: statusAt(e, now), endDate: e.endDate })),
   };
 }
 
@@ -88,7 +91,8 @@ export async function shops(q: { q?: string; status?: string; sort?: 'new' | 'ac
   // D80: a referral code finds its shop too.
   if (q.q) filter.$and = [{ $or: [{ name: { $regex: q.q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), $options: 'i' } }, { referralCode: normCode(q.q) }] }];
   if (q.status === 'suspended') filter.status = 'suspended';
-  const rows = await ShopModel.find({ ...filter, ...afterCursor(q.cursor, sort) }).sort(sortOf(sort)).limit(q.limit + 1).select('name address phone ownerUserId drugLicenseNumber drugLicenseExpiry status createdAt lastActiveAt lastBillAt lastProductAt demo mainShopId').lean<{ _id: Types.ObjectId; mainShopId?: Types.ObjectId; name: string; address?: { city?: string }; phone?: string; ownerUserId: Types.ObjectId; drugLicenseNumber: string; drugLicenseExpiry: Date; status: string; createdAt: Date; lastActiveAt?: Date; lastBillAt?: Date | null; lastProductAt?: Date | null; demo?: boolean }[]>();
+  else if (q.status) filter._id = { $in: await SubscriptionModel.distinct('shopId', statusFilter(q.status as SubscriptionStatus, now)).setOptions(ALL) };
+  const rows = await ShopModel.find({ $and: [filter, afterCursor(q.cursor, sort)] }).sort(sortOf(sort)).limit(q.limit + 1).select('name address phone ownerUserId drugLicenseNumber drugLicenseExpiry status createdAt lastActiveAt lastBillAt lastProductAt demo mainShopId').lean<{ _id: Types.ObjectId; mainShopId?: Types.ObjectId; name: string; address?: { city?: string }; phone?: string; ownerUserId: Types.ObjectId; drugLicenseNumber: string; drugLicenseExpiry: Date; status: string; createdAt: Date; lastActiveAt?: Date; lastBillAt?: Date | null; lastProductAt?: Date | null; demo?: boolean }[]>();
   const { items, meta } = page(rows, q.limit, (r) => (q.sort === 'active' ? (r.lastActiveAt ?? r.createdAt) : r.createdAt));
   const ids = items.map((s) => s._id);
   const [subs, owners, users, mains, work] = await Promise.all([
@@ -113,7 +117,7 @@ export async function shops(q: { q?: string; status?: string; sort?: 'new' | 'ac
       branchOf: s.mainShopId ? { id: String(s.mainShopId), name: main?.name ?? '' } : null,
     };
   });
-  return { items: q.status && q.status !== 'suspended' ? out.filter((s) => s.plan?.status === q.status) : out, meta };
+  return { items: out, meta };
 }
 
 /** A shop as the platform sees it: who, plan, payments — never its bills, stock or customers (SECURITY §3). */
@@ -324,8 +328,9 @@ export async function saveSettings(a: AdminActor, input: Awaited<ReturnType<type
   return settings();
 }
 
-export async function referrals() {
-  return { settings: await referralSettings(), rows: await allReferrals() };
+export async function referrals(q: { cursor?: string; limit: number } = { limit: 200 }) {
+  const [settings, list] = await Promise.all([referralSettings(), allReferrals(q)]);
+  return { data: { settings, rows: list.items }, meta: list.meta };
 }
 
 export async function saveReferral(a: AdminActor, input: ReferralSettings, reason: string, ip?: string) {

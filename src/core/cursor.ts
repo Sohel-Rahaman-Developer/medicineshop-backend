@@ -5,6 +5,8 @@ import { AppError } from './errors';
 export interface SortSpec {
   field: string;
   dir: 1 | -1;
+  /** No two rows of the list share this value, so the index needs no _id after it. */
+  unique?: boolean;
 }
 
 type Key = string | number | Date;
@@ -36,10 +38,24 @@ export function afterCursor(cursor: string | undefined, sort: SortSpec): Record<
   if (!cursor) return {};
   const { value, id } = decode(cursor);
   const op = sort.dir === 1 ? '$gt' : '$lt';
+  if (sort.unique) return { [sort.field]: { [op]: value } };
   return { $or: [{ [sort.field]: { [op]: value } }, { [sort.field]: value, _id: { [op]: id } }] };
 }
 
-export const sortOf = (sort: SortSpec) => ({ [sort.field]: sort.dir, _id: sort.dir });
+export const sortOf = (sort: SortSpec): Record<string, 1 | -1> => (sort.unique ? { [sort.field]: sort.dir } : { [sort.field]: sort.dir, _id: sort.dir });
+
+/** For a list in an order only a calculation knows (urgency, a running balance): how many rows were shown already. */
+export const skipOf = (cursor: string | undefined) => {
+  if (!cursor) return 0;
+  const n = Number(cursor);
+  if (!Number.isInteger(n) || n < 0 || n > 1_000_000) throw AppError.badRequest('This list is out of date. Pull to refresh.');
+  return n;
+};
+
+export function pageBySkip<T>(rows: T[], limit: number, skip: number) {
+  const hasMore = rows.length > limit;
+  return { items: hasMore ? rows.slice(0, limit) : rows, meta: { hasMore, limit, nextCursor: hasMore ? String(skip + limit) : null } };
+}
 
 /** Reads `limit + 1` rows, returns `limit` and whether there is more. */
 export function page<T extends { _id: Types.ObjectId }>(rows: T[], limit: number, keyOf: (row: T) => Key) {

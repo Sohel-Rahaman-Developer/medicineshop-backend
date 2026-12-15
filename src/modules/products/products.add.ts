@@ -3,11 +3,11 @@ import { once } from '../../core/idempotency';
 import type { TenantContext } from '../../core/middleware/tenant';
 import { istYmd } from '../../utils/date';
 import { fromBase, type Units } from '../../utils/units';
-import { audit } from '../audit/audit.model';
+import { auditMany } from '../audit/audit.model';
 import { can } from '../rbac/permissions';
 import { lotOf } from '../stock/stock.domain';
 import { refreshRollups } from '../stock/stock.ledger';
-import { receiveOpening } from '../stock/stock.service';
+import { openingOf, receiveBatches } from '../stock/stock.service';
 import type { Actor } from '../user/actor';
 import { assertFloor, insertProduct, prepareProduct } from './products.service';
 import type { CreateProductInput, FirstStockInput } from './products.validation';
@@ -27,16 +27,12 @@ export async function addWithStock(t: TenantContext, actor: Actor, input: Create
   const photo = await prepareProduct(t, input);
   const { result } = await once(t.shopId, 'product-add', input.stock.clientRequestId, async (session) => {
     const p = await insertProduct(t, actor, input, photo, session, ip);
-    const outs = [];
-    for (const lot of lots) {
-      // The same batch number typed twice with another MRP stays a batch of its own.
-      const out = await receiveOpening(t.shopId, p, { ...lot, mrpChoice: 'separate' }, actor, session, now);
-      outs.push(out);
-      await audit(
-        { shopId: t.shopId, userId: actor.id, userName: actor.name, action: 'create', module: 'stock', entityId: out.batchId, entityName: `${p.name} · ${out.batchNumber}`, text: `${actor.name} added opening stock: ${fromBase(lot.quantity, p.units as Units)} of ${p.name}, batch ${out.batchNumber}`, ip },
-        session,
-      );
-    }
+    // The same batch number typed twice with another MRP stays a batch of its own.
+    const outs = await receiveBatches(t.shopId, lots.map((lot) => openingOf(p, { ...lot, mrpChoice: 'separate' })), actor, session, now);
+    await auditMany(
+      outs.map((out, i) => ({ shopId: t.shopId, userId: actor.id, userName: actor.name, action: 'create' as const, module: 'stock', entityId: out.batchId, entityName: `${p.name} · ${out.batchNumber}`, text: `${actor.name} added opening stock: ${fromBase(lots[i]?.quantity ?? 0, p.units as Units)} of ${p.name}, batch ${out.batchNumber}`, ip })),
+      session,
+    );
     await refreshRollups(t.shopId, [p._id], session, now);
     const first = outs[0];
     if (!first) throw AppError.internal();

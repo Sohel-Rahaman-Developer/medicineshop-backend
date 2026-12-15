@@ -28,7 +28,16 @@ type Price = { code: string; price: number };
 
 /** What this shop pays for a plan today, and a rise waiting on notice. */
 export async function priceFor(shopId: Types.ObjectId, code: string, list: number, now = new Date()) {
+  return (await pricesOf(shopId, now))(code, list);
+}
+
+/** The shop's price for any plan, its terms read once. */
+export async function pricesOf(shopId: Types.ObjectId, now = new Date()) {
   const t = await ShopTermsModel.findOne({ shopId }).lean();
+  return (code: string, list: number) => priceIn(t, code, list, now);
+}
+
+function priceIn(t: { prices: Price[]; priceFrom?: Date | null; before?: Price[] | null } | null, code: string, list: number, now: Date) {
   const own = t?.prices.find((p) => p.code === code)?.price;
   const onNotice = t?.priceFrom && t.priceFrom > now;
   const old = onNotice ? t.before?.find((p) => p.code === code)?.price : undefined;
@@ -39,7 +48,7 @@ export async function priceFor(shopId: Types.ObjectId, code: string, list: numbe
 /** Admin sets a shop's prices (null = back to the list price). Returns what changed, for the audit. */
 export async function setPrices(shopId: Types.ObjectId, input: { code: string; price: number | null }[], lists: Price[], by: string, now = new Date()) {
   const t = await ShopTermsModel.findOne({ shopId }).lean();
-  const effective = async (code: string) => (await priceFor(shopId, code, lists.find((l) => l.code === code)?.price ?? 0, now)).price;
+  const effective = (code: string) => priceIn(t, code, lists.find((l) => l.code === code)?.price ?? 0, now).price;
   const next: Price[] = (t?.prices ?? []).filter((p) => !input.some((i) => i.code === p.code));
   const changes: { code: string; from: number; to: number; at: 'now' | 'notice' }[] = [];
   let rise = false;
@@ -47,7 +56,7 @@ export async function setPrices(shopId: Types.ObjectId, input: { code: string; p
   for (const i of input) {
     const list = lists.find((l) => l.code === i.code)?.price ?? 0;
     const to = i.price ?? list;
-    const from = await effective(i.code);
+    const from = effective(i.code);
     if (i.price !== null) next.push({ code: i.code, price: i.price });
     if (to === from) continue;
     if (to > from) {

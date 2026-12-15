@@ -31,22 +31,24 @@ async function spread(shopId: Types.ObjectId, supplierId: Types.ObjectId, amount
   );
   const byId = new Map(open.map((p) => [String(p._id), p]));
   const out = [];
+  const writes = [];
   for (const a of applied) {
     const p = byId.get(a.id);
     if (!p) continue;
     const due = p.dueAmount - a.amount;
-    const res = await PurchaseModel.updateOne(
-      { shopId, _id: p._id, dueAmount: p.dueAmount },
-      {
-        $inc: { paidAmount: a.amount, dueAmount: -a.amount },
-        $push: { allocations: { kind: src.kind, refId: src.refId, refNumber: src.refNumber, amount: a.amount, at: src.at } },
-        $set: { paymentStatus: paymentStatusOf(p.grandTotal, due), ...(due === 0 ? { paidAt: src.at } : {}) },
+    writes.push({
+      updateOne: {
+        filter: { shopId, _id: p._id, dueAmount: p.dueAmount },
+        update: {
+          $inc: { paidAmount: a.amount, dueAmount: -a.amount },
+          $push: { allocations: { kind: src.kind, refId: src.refId, refNumber: src.refNumber, amount: a.amount, at: src.at } },
+          $set: { paymentStatus: paymentStatusOf(p.grandTotal, due), ...(due === 0 ? { paidAt: src.at } : {}) },
+        },
       },
-      { session },
-    );
-    if (res.modifiedCount !== 1) throw AppError.conflict('This supplier’s account changed just now. Try again.');
+    });
     out.push({ purchaseId: p._id, purchaseNumber: p.purchaseNumber, invoiceNumber: p.invoiceNumber, amount: a.amount });
   }
+  if (writes.length && (await PurchaseModel.bulkWrite(writes, { session })).matchedCount !== writes.length) throw AppError.conflict('This supplier’s account changed just now. Try again.');
   return { applied: out, left };
 }
 

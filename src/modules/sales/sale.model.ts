@@ -155,9 +155,12 @@ const saleSchema = new Schema(
   { timestamps: true, versionKey: false },
 );
 
+/** Counting bills by day reads this alone, never the bills. */
+export const BILLS_BY_DAY = { shopId: 1, billDate: -1, status: 1 } as const;
 saleSchema.index({ shopId: 1, billNumber: 1 }, { unique: true });
 saleSchema.index({ shopId: 1, clientRequestId: 1 }, { unique: true });
 saleSchema.index({ shopId: 1, billDate: -1, _id: -1 });
+saleSchema.index(BILLS_BY_DAY);
 saleSchema.index({ shopId: 1, createdBy: 1, billDate: -1, _id: -1 });
 saleSchema.index({ shopId: 1, discountAboveLimit: 1, billDate: -1 }, { partialFilterExpression: { discountAboveLimit: true } });
 saleSchema.index({ shopId: 1, 'lines.batchId': 1 });

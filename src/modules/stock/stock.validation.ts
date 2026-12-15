@@ -78,8 +78,12 @@ export const expiryQuerySchema = z
 export const rackBatchesQuerySchema = z.object({ rack: rackCode.refine((v) => v !== '', 'Choose a rack') }).strict();
 
 const target = z.coerce.number().int().refine((v) => [15, 30, 45].includes(v), 'Target is 15, 30 or 45 days').default(30);
-export const reorderQuerySchema = z.object({ target }).strict();
+// `supplierId=none`: never bought from anyone yet. Without `limit` (an app opened before 1.76.0) the first 300 come.
+export const reorderQuerySchema = z
+  .object({ target, supplierId: z.union([objectId, z.literal('none')]).optional(), cursor: z.string().max(20).optional(), limit: z.coerce.number().int().min(1).max(300).default(300) })
+  .strict();
 export const reorderPdfQuerySchema = z.object({ target, supplierId: objectId.optional() }).strict();
+export type ReorderQuery = z.infer<typeof reorderQuerySchema>;
 
 export type OpeningInput = z.infer<typeof openingSchema>;
 export type AdjustmentInput = z.infer<typeof adjustmentSchema>;

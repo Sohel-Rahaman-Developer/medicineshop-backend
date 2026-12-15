@@ -1,4 +1,4 @@
-import { Types } from 'mongoose';
+import { type ClientSession, Types } from 'mongoose';
 import { z } from 'zod';
 import { AppError } from '../../core/errors';
 import type { TenantContext } from '../../core/middleware/tenant';
@@ -7,15 +7,15 @@ import { versionOf } from '../../core/version';
 import { monthEnd, objectId, paise } from '../../core/zod';
 import { inr, rhu } from '../../utils/money';
 import { fromBase, salePack, type Units } from '../../utils/units';
-import { audit } from '../audit/audit.model';
-import { assertRate } from '../tax/tax.service';
+import { type AuditEntry, auditMany } from '../audit/audit.model';
+import { assertRate, ratesOf } from '../tax/tax.service';
 import { taxRate } from '../tax/tax.validation';
 import { BatchModel } from '../stock/batch.model';
 import { MovementModel } from '../stock/movement.model';
-import { ensureRack, refreshRollups } from '../stock/stock.ledger';
+import { ensureRacks, refreshRollups } from '../stock/stock.ledger';
 import type { Actor } from '../user/actor';
 import { ProductModel } from './product.model';
-import { searchKeyOf, seesCost, sellChange } from './products.service';
+import { duplicateOf, searchKeyOf, seesCost, sellChange } from './products.service';
 import { rackCode } from './products.validation';
 
 const PAGE = 100;
@@ -109,17 +109,25 @@ export async function gridRows(t: TenantContext, q: GridQuery) {
 
 const fail = (field: string, message: string) => AppError.validation(message, [{ field, message }]);
 
+const openMoves = (shopId: Types.ObjectId, ids: string[], session: ClientSession) => MovementModel.find({ shopId, batchId: { $in: ids } }).session(session);
+
 /** Saves the edit grid: product details and hand-typed batches put right, all or nothing. */
 export async function saveGrid(t: TenantContext, actor: Actor, input: GridSave, ip?: string) {
   if (input.batches.length && !seesCost(t)) throw AppError.forbidden('Only people who see costs can correct a batch');
-  for (const p of input.products) if (p.gstRate !== undefined) await assertRate(t, p.gstRate);
+  const rates = [...new Set(input.products.flatMap((p) => (p.gstRate === undefined ? [] : [p.gstRate])))];
+  const known = rates.length ? new Set((await ratesOf(t)).map((r) => r.rate)) : new Set<number>();
+  const odd = rates.find((r) => !known.has(r));
+  if (odd !== undefined) await assertRate(t, odd);
   const now = new Date();
   return inTransaction(async (session) => {
     const touched = new Set<string>();
-    let products = 0;
+    const logs: AuditEntry[] = [];
+    const docs = new Map((input.products.length ? await ProductModel.find({ shopId: t.shopId, _id: { $in: input.products.map((x) => x.id) } }).session(session) : []).map((d) => [String(d._id), d]));
+    const saving: { doc: NonNullable<ReturnType<typeof docs.get>>; at: string }[] = [];
+    const racks: { code: string; storageType: string }[] = [];
     for (const [i, x] of input.products.entries()) {
       const at = `body.products.${String(i)}`;
-      const doc = await ProductModel.findOne({ shopId: t.shopId, _id: new Types.ObjectId(x.id) }).session(session);
+      const doc = docs.get(x.id);
       if (!doc) throw fail(`${at}.name`, 'Product not found');
       if (versionOf(doc) !== x.version) throw fail(`${at}.name`, `Someone else changed ${doc.name}. Reload to see the latest.`);
       const notes: string[] = [];
@@ -141,29 +149,44 @@ export async function saveGrid(t: TenantContext, actor: Actor, input: GridSave, 
         doc.set({ sellPrice: x.sellPrice ?? undefined, sellPriceAt: now });
       }
       if (x.defaultRack !== undefined && x.defaultRack !== doc.defaultRack) {
-        await ensureRack(t.shopId, x.defaultRack, doc.storageType === 'COLD' ? 'COLD' : 'NORMAL', session);
+        racks.push({ code: x.defaultRack, storageType: doc.storageType });
         notes.push(`rack ${doc.defaultRack || '—'} → ${x.defaultRack || '—'}`);
         doc.set({ defaultRack: x.defaultRack });
       }
       if (!notes.length) continue;
-      await doc.save({ session }).catch((err: unknown) => {
-        if ((err as { code?: number }).code === 11000) throw fail(`${at}.name`, 'A product with this name already exists');
+      saving.push({ doc, at });
+      logs.push({ shopId: t.shopId, userId: actor.id, userName: actor.name, action: 'update', module: 'products', entityId: x.id, entityName: doc.name, text: `${actor.name} updated product ${doc.name} (edit grid): ${notes.join(' · ')}`, ip });
+      touched.add(x.id);
+    }
+    await ensureRacks(t.shopId, racks, session);
+    if (saving.length) {
+      await ProductModel.bulkSave(saving.map((x) => x.doc), { session }).catch((err: unknown) => {
+        const dup = duplicateOf(err);
+        if (dup) throw fail(`${saving[dup.index]?.at ?? 'body.products.0'}.name`, 'A product with this name already exists');
         throw err;
       });
-      await audit({ shopId: t.shopId, userId: actor.id, userName: actor.name, action: 'update', module: 'products', entityId: x.id, entityName: doc.name, text: `${actor.name} updated product ${doc.name} (edit grid): ${notes.join(' · ')}`, ip }, session);
-      touched.add(x.id);
-      products++;
     }
+    const products = saving.length;
 
-    let batches = 0;
+    const ids = input.batches.map((x) => x.id);
+    const rows = new Map((ids.length ? await BatchModel.find({ shopId: t.shopId, _id: { $in: ids } }).session(session) : []).map((b) => [String(b._id), b]));
+    const ledger = new Map<string, Awaited<ReturnType<typeof openMoves>>>();
+    for (const m of ids.length ? await openMoves(t.shopId, ids, session) : []) ledger.set(String(m.batchId), [...(ledger.get(String(m.batchId)) ?? []), m]);
+    const productIds = [...rows.values()].map((b) => b.productId);
+    const owners = new Map((ids.length ? await ProductModel.find({ shopId: t.shopId, _id: { $in: productIds } }).select('name units noExpiry lastMrp').session(session).lean() : []).map((p) => [String(p._id), p]));
+    // Their other batches, so a corrected number can't land on one already in stock; kept up to date as rows are worked out.
+    const inStock = new Map<string, { productId: Types.ObjectId; batchNumberUpper: string; expiryDate: Date }>((ids.length ? await BatchModel.find({ shopId: t.shopId, productId: { $in: productIds } }).select('productId batchNumberUpper expiryDate').session(session).lean() : []).map((b) => [String(b._id), b]));
+    const fixed: NonNullable<ReturnType<typeof rows.get>>[] = [];
+    const moved: Awaited<ReturnType<typeof openMoves>> = [];
+    const mrps: { id: Types.ObjectId; mrp: number }[] = [];
     for (const [i, x] of input.batches.entries()) {
       const at = `body.batches.${String(i)}`;
-      const b = await BatchModel.findOne({ shopId: t.shopId, _id: new Types.ObjectId(x.id) }).session(session);
+      const b = rows.get(x.id);
       if (!b) throw fail(`${at}.batchNumber`, 'Batch not found');
-      const moves = await MovementModel.find({ shopId: t.shopId, batchId: b._id }).session(session);
+      const moves = ledger.get(x.id) ?? [];
       const opening = moves[0];
       if (b.source !== 'opening' || b.status !== 'active' || b.quantity !== b.initialQuantity || moves.length !== 1 || opening?.type !== 'OPENING') throw fail(`${at}.batchNumber`, LOCKED_WHY);
-      const p = await ProductModel.findOne({ shopId: t.shopId, _id: b.productId }).select('name units noExpiry lastMrp').session(session).lean();
+      const p = owners.get(String(b.productId));
       if (!p) throw AppError.internal();
       const units = p.units as Units;
       const pack = salePack(units);
@@ -183,21 +206,31 @@ export async function saveGrid(t: TenantContext, actor: Actor, input: GridSave, 
       if (next.purchaseRate !== b.purchaseRate) notes.push(`rate ${inr(b.purchaseRate)} → ${inr(next.purchaseRate)}`);
       if (!notes.length) continue;
       if (next.batchNumber !== b.batchNumber || next.expiryDate.getTime() !== b.expiryDate.getTime()) {
-        const clash = await BatchModel.exists({ shopId: t.shopId, productId: b.productId, _id: { $ne: b._id }, batchNumberUpper: next.batchNumber.toUpperCase(), expiryDate: next.expiryDate }).session(session);
+        const upper = next.batchNumber.toUpperCase();
+        const clash = [...inStock].some(([id, o]) => id !== x.id && o.productId.equals(b.productId) && o.batchNumberUpper === upper && o.expiryDate.getTime() === next.expiryDate.getTime());
         if (clash) throw fail(`${at}.batchNumber`, `Batch ${next.batchNumber} with this expiry is already in stock`);
       }
       const cost = rhu(next.purchaseRate, pack);
       const oldMrp = b.mrp;
       b.set({ ...next, batchNumberUpper: next.batchNumber.toUpperCase(), initialQuantity: next.quantity, costPerBaseUnit: cost });
-      await b.save({ session });
+      inStock.set(x.id, { productId: b.productId, batchNumberUpper: b.batchNumberUpper, expiryDate: b.expiryDate });
+      fixed.push(b);
       opening.set({ quantity: next.quantity, balanceAfter: opening.balanceBefore + next.quantity, costPerBaseUnit: cost, refNumber: next.batchNumber });
-      await opening.save({ session });
-      if (p.lastMrp === oldMrp && next.mrp !== oldMrp) await ProductModel.updateOne({ shopId: t.shopId, _id: b.productId }, { $set: { lastMrp: next.mrp } }, { session });
-      await audit({ shopId: t.shopId, userId: actor.id, userName: actor.name, action: 'update', module: 'stock', entityId: String(b._id), entityName: `${p.name} · ${next.batchNumber}`, text: `${actor.name} corrected opening stock of ${p.name} (edit grid): ${notes.join(' · ')}`, ip }, session);
+      moved.push(opening);
+      if (p.lastMrp === oldMrp && next.mrp !== oldMrp) {
+        p.lastMrp = next.mrp;
+        mrps.push({ id: b.productId, mrp: next.mrp });
+      }
+      logs.push({ shopId: t.shopId, userId: actor.id, userName: actor.name, action: 'update', module: 'stock', entityId: String(b._id), entityName: `${p.name} · ${next.batchNumber}`, text: `${actor.name} corrected opening stock of ${p.name} (edit grid): ${notes.join(' · ')}`, ip });
       touched.add(String(b.productId));
-      batches++;
     }
+    if (fixed.length) {
+      await BatchModel.bulkSave(fixed, { session });
+      await MovementModel.bulkSave(moved, { session });
+    }
+    if (mrps.length) await ProductModel.bulkWrite(mrps.map((m) => ({ updateOne: { filter: { shopId: t.shopId, _id: m.id }, update: { $set: { lastMrp: m.mrp } } } })), { session });
+    await auditMany(logs, session);
     await refreshRollups(t.shopId, [...touched].map((id) => new Types.ObjectId(id)), session, now);
-    return { products, batches };
+    return { products, batches: fixed.length };
   });
 }

@@ -1,5 +1,5 @@
-import { Types, type ClientSession } from 'mongoose';
-import { afterCursor, page } from '../../core/cursor';
+import { Types, type ClientSession, type PipelineStage } from 'mongoose';
+import { afterCursor, page, pageBySkip, skipOf, sortOf } from '../../core/cursor';
 import { AppError } from '../../core/errors';
 import { once } from '../../core/idempotency';
 import type { TenantContext } from '../../core/middleware/tenant';
@@ -14,7 +14,7 @@ import { SaleModel } from '../sales/sale.model';
 import type { Actor } from '../user/actor';
 import { can } from '../rbac/permissions';
 import { CustomerModel, CustomerPaymentModel, DoctorModel, OldUdhaarModel } from './customer.model';
-import { customerSchema, type AddUdhaarInput, type CollectInput, type CorrectOldInput, type CustomerInput, type CustomerListQuery, type DoctorInput, type UpdateCustomerInput } from './customers.validation';
+import { customerSchema, type AddUdhaarInput, type CollectInput, type CorrectOldInput, type CustomerInput, type CustomerListQuery, type DoctorInput, type DoctorListQuery, type UpdateCustomerInput } from './customers.validation';
 
 const oid = (id: string) => new Types.ObjectId(id);
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -191,36 +191,40 @@ export interface CreditRow {
   balance: number;
 }
 
-/** Udhaar statement: credit bills (debit), collections, returns set off and cancelled bills (credit); ends at creditBalance. */
-export async function ledger(t: TenantContext, id: string) {
+/** Every udhaar line of one customer with its running balance, worked out in the database: bills, cancels, payments, returns, old khata. */
+function statement(shopId: Types.ObjectId, customerId: Types.ObjectId): PipelineStage[] {
+  const line = (ord: number, v: { at: string; kind: unknown; ref: unknown; saleId?: unknown; debit?: unknown; credit?: unknown }) => ({ $project: { at: v.at, ord: { $literal: ord }, kind: v.kind, ref: v.ref, saleId: v.saleId ?? null, debit: v.debit ?? { $literal: 0 }, credit: v.credit ?? { $literal: 0 } } });
+  const udhaar = { $sum: { $map: { input: { $filter: { input: '$payments', cond: { $eq: ['$$this.mode', 'CREDIT'] } } }, in: '$$this.amount' } } };
+  const mine = { shopId, customerId };
+  return [
+    { $match: { ...mine, 'payments.mode': 'CREDIT' } },
+    line(0, { at: '$billDate', kind: { $literal: 'Bill' }, ref: '$billNumber', saleId: '$_id', debit: udhaar }),
+    { $unionWith: { coll: SaleModel.collection.name, pipeline: [{ $match: { ...mine, 'payments.mode': 'CREDIT', status: 'cancelled', cancelledAt: { $type: 'date' }, cancelledDue: { $gt: 0 } } }, line(1, { at: '$cancelledAt', kind: { $literal: 'Cancelled' }, ref: '$billNumber', saleId: '$_id', credit: '$cancelledDue' })] } },
+    { $unionWith: { coll: CustomerPaymentModel.collection.name, pipeline: [{ $match: mine }, line(2, { at: '$paymentDate', kind: { $literal: 'Paid' }, ref: { $concat: ['$receiptNumber', ' · ', '$paymentMode'] }, credit: '$amount' })] } },
+    { $unionWith: { coll: SaleReturnModel.collection.name, pipeline: [{ $match: { ...mine, adjusted: { $gt: 0 } } }, line(3, { at: '$returnDate', kind: { $literal: 'Return' }, ref: '$returnNumber', saleId: '$saleId', credit: '$adjusted' })] } },
+    { $unionWith: { coll: OldUdhaarModel.collection.name, pipeline: [{ $match: mine }, line(4, { at: '$since', kind: { $cond: [{ $gt: ['$amount', 0] }, 'Old balance', 'Correction'] }, ref: { $cond: [{ $gt: ['$amount', 0] }, { $cond: [{ $eq: [{ $ifNull: ['$note', ''] }, ''] }, 'Khata', '$note'] }, '$note'] }, debit: { $max: ['$amount', 0] }, credit: { $max: [{ $multiply: ['$amount', -1] }, 0] } })] } },
+    { $setWindowFields: { sortBy: { at: 1, ord: 1, _id: 1 }, output: { balance: { $sum: { $subtract: ['$debit', '$credit'] }, window: { documents: ['unbounded', 'current'] } } } } },
+  ];
+}
+
+/** Udhaar statement, the newest page first (its rows oldest to newest); the balance ends at creditBalance. No `limit` = all of it. */
+export async function ledger(t: TenantContext, id: string, q: { cursor?: string; limit?: number } = {}) {
   const c = await load(t, id);
-  const [bills, payments, returns, old] = await Promise.all([
-    SaleModel.find({ shopId: t.shopId, customerId: c._id, 'payments.mode': 'CREDIT' }).select('billNumber billDate payments status cancelledAt cancelledDue dueAmount grandTotal').lean(),
-    CustomerPaymentModel.find({ shopId: t.shopId, customerId: c._id }).select('receiptNumber paymentDate amount paymentMode').lean(),
-    SaleReturnModel.find({ shopId: t.shopId, customerId: c._id, adjusted: { $gt: 0 } }).select('returnNumber returnDate adjusted saleId').lean(),
-    OldUdhaarModel.find({ shopId: t.shopId, customerId: c._id }).select('amount since note').lean(),
+  const skip = skipOf(q.cursor);
+  const [found, openBills] = await Promise.all([
+    SaleModel.aggregate<Omit<CreditRow, 'saleId'> & { saleId: Types.ObjectId | null }>([...statement(t.shopId, c._id), { $sort: { at: -1, ord: -1, _id: -1 } }, ...(skip ? [{ $skip: skip }] : []), ...(q.limit ? [{ $limit: q.limit + 1 }] : [])]),
+    // What is still owed, bill by bill — oldest first, the order a payment is applied in.
+    SaleModel.find({ shopId: t.shopId, customerId: c._id, dueAmount: { $gt: 0 }, status: { $ne: 'cancelled' } }).sort({ billDate: 1, _id: 1 }).select('billNumber billDate dueAmount grandTotal').lean(),
   ]);
-  const rows: Omit<CreditRow, 'balance'>[] = [];
-  for (const s of bills) {
-    const credit = s.payments.filter((p) => p.mode === 'CREDIT').reduce((a, p) => a + p.amount, 0);
-    rows.push({ at: s.billDate, kind: 'Bill', ref: s.billNumber, saleId: String(s._id), debit: credit, credit: 0 });
-    if (s.status === 'cancelled' && s.cancelledAt && s.cancelledDue) rows.push({ at: s.cancelledAt, kind: 'Cancelled', ref: s.billNumber, saleId: String(s._id), debit: 0, credit: s.cancelledDue });
-  }
-  for (const p of payments) rows.push({ at: p.paymentDate, kind: 'Paid', ref: `${p.receiptNumber} · ${p.paymentMode}`, saleId: null, debit: 0, credit: p.amount });
-  for (const r of returns) rows.push({ at: r.returnDate, kind: 'Return', ref: r.returnNumber, saleId: String(r.saleId), debit: 0, credit: r.adjusted });
-  for (const o of old) rows.push(o.amount > 0 ? { at: o.since, kind: 'Old balance', ref: o.note || 'Khata', saleId: null, debit: o.amount, credit: 0 } : { at: o.since, kind: 'Correction', ref: o.note, saleId: null, debit: 0, credit: -o.amount });
-  rows.sort((a, b) => a.at.getTime() - b.at.getTime());
-  let balance = 0;
-  const out: CreditRow[] = rows.map((r) => {
-    balance += r.debit - r.credit;
-    return { ...r, balance };
-  });
-  // What is still owed, bill by bill (oldest first, the order a payment is applied in), and on the old khata.
-  const open = bills
-    .filter((s) => s.status !== 'cancelled' && s.dueAmount > 0)
-    .sort((a, b) => a.billDate.getTime() - b.billDate.getTime())
-    .map((s) => ({ saleId: String(s._id), billNumber: s.billNumber, billDate: s.billDate, due: s.dueAmount, total: s.grandTotal }));
-  return { rows: out, balance: c.creditBalance, limit: c.creditLimit, oldDue: c.oldDue, open };
+  const { items, meta } = pageBySkip(found, q.limit ?? found.length, skip);
+  return {
+    rows: items.reverse().map((r): CreditRow => ({ at: r.at, kind: r.kind, ref: r.ref, saleId: r.saleId ? String(r.saleId) : null, debit: r.debit, credit: r.credit, balance: r.balance })),
+    older: meta.nextCursor,
+    balance: c.creditBalance,
+    limit: c.creditLimit,
+    oldDue: c.oldDue,
+    open: openBills.map((s) => ({ saleId: String(s._id), billNumber: s.billNumber, billDate: s.billDate, due: s.dueAmount, total: s.grandTotal })),
+  };
 }
 
 /** Collect udhaar (PLAN §22): the old khata first, then the oldest open credit bill; never more than is owed. */
@@ -233,19 +237,16 @@ export async function collect(t: TenantContext, actor: Actor, id: string, input:
     const fromOld = Math.min(input.amount, c.oldDue);
     let left = input.amount - fromOld;
     const applied: { saleId: Types.ObjectId; billNumber: string; amount: number }[] = [];
+    const writes = [];
     for (const s of open) {
       if (left <= 0) break;
       const take = Math.min(left, s.dueAmount);
-      const done = await SaleModel.updateOne(
-        { shopId: t.shopId, _id: s._id, dueAmount: s.dueAmount },
-        // The filter pins dueAmount, so the new value is known here.
-        { $inc: { dueAmount: -take, paidAmount: take }, $set: { paymentStatus: s.dueAmount - take ? 'partial' : 'paid' } },
-        { session },
-      );
-      if (!done.modifiedCount) throw AppError.conflict('A bill changed meanwhile — reload and collect again');
+      // The filter pins dueAmount, so the new value is known here.
+      writes.push({ updateOne: { filter: { shopId: t.shopId, _id: s._id, dueAmount: s.dueAmount }, update: { $inc: { dueAmount: -take, paidAmount: take }, $set: { paymentStatus: s.dueAmount - take ? ('partial' as const) : ('paid' as const) } } } });
       applied.push({ saleId: s._id, billNumber: s.billNumber, amount: take });
       left -= take;
     }
+    if (writes.length && (await SaleModel.bulkWrite(writes, { session })).matchedCount !== writes.length) throw AppError.conflict('A bill changed meanwhile — reload and collect again');
     const moved = await CustomerModel.updateOne({ shopId: t.shopId, _id: c._id, creditBalance: { $gte: input.amount }, oldDue: { $gte: fromOld } }, { $inc: { creditBalance: -input.amount, oldDue: -fromOld } }, { session });
     if (!moved.modifiedCount) throw AppError.conflict(`${c.name}'s udhaar changed meanwhile — reload`);
     if (fromOld && fromOld === c.oldDue) await CustomerModel.updateOne({ shopId: t.shopId, _id: c._id }, { $set: { oldDueSince: null } }, { session });
@@ -306,11 +307,16 @@ export async function takeBack(t: TenantContext, customerId: Types.ObjectId, s: 
   await CustomerModel.updateOne({ shopId: t.shopId, _id: customerId }, { $inc: { totalSpend: -s.spend, creditBalance: -s.credit, visitCount: s.visit ? -1 : 0 } }, { session });
 }
 
-export async function doctors(t: TenantContext, q?: string) {
+/** A to Z, a page at a time; `chamber` = only those who sit at the shop. */
+export async function doctors(t: TenantContext, q: DoctorListQuery) {
   const filter: Record<string, unknown> = { shopId: t.shopId, isActive: true };
-  if (q) filter.nameLower = { $regex: escape(q.toLowerCase()) };
-  const rows = await DoctorModel.find(filter).sort({ nameLower: 1 }).limit(200).lean();
-  return rows.map(doctorShape);
+  if (q.q) filter.nameLower = { $regex: escape(q.q.toLowerCase()) };
+  if (q.chamber) filter['chamber.sittings.0'] = { $exists: true };
+  const sort = { field: 'nameLower', dir: 1 as const, unique: true };
+  const after = afterCursor(q.cursor, sort);
+  const rows = await DoctorModel.find(Object.keys(after).length ? { ...filter, $and: [after] } : filter).sort(sortOf(sort)).limit(q.limit + 1).lean();
+  const { items, meta } = page(rows, q.limit, (d) => d.nameLower);
+  return { items: items.map(doctorShape), meta };
 }
 
 const doctorShape = (d: { _id: Types.ObjectId; name: string; specialization: string; registrationNumber: string; phone: string; clinic: string; chamber?: unknown }) => ({ id: String(d._id), name: d.name, specialization: d.specialization, registrationNumber: d.registrationNumber, phone: d.phone, clinic: d.clinic, chamber: d.chamber ?? null });

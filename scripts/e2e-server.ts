@@ -6,6 +6,7 @@ import { startFakeClaude } from './lib/fake-claude';
 import { crash, startHarness } from './lib/harness';
 import { MA_AI } from './lib/ma-bill';
 import { fillFreeForLife, offBasic, seedBasic } from './lib/basic-plans';
+import { fillBlog, fillLists } from './lib/fill-lists';
 import type { PostInput } from '../src/modules/blog/blog.validation';
 
 const API_PORT = Number(process.env.E2E_API_PORT ?? 5000);
@@ -214,7 +215,7 @@ async function main() {
   const lastMail = async (b: { email: string }) => (await EmailJobModel.findOne({ to: b.email }).sort({ _id: -1 }).lean())?.text ?? '';
 
   const helper = http.createServer((req, res) => {
-    if (req.method !== 'POST' || !['/otp', '/admin', '/support', '/idle', '/ai', '/chat', '/demo', '/plan', '/mail', '/category', '/field', '/field-otp', '/web', '/whatsapp', '/domain', '/backdate', '/ai-next', '/blog'].includes(req.url ?? '')) {
+    if (req.method !== 'POST' || !['/otp', '/admin', '/support', '/idle', '/ai', '/chat', '/demo', '/plan', '/mail', '/category', '/field', '/field-otp', '/web', '/whatsapp', '/domain', '/backdate', '/ai-next', '/blog', '/fill-lists', '/fill-blog'].includes(req.url ?? '')) {
       res.writeHead(404).end();
       return;
     }
@@ -235,7 +236,7 @@ async function main() {
         );
         return;
       }
-      (req.url === '/blog' ? seedBlog(body) : req.url === '/backdate' ? seedBackdate({ shopName: body.shopName, days: body.days }) : req.url === '/domain' ? seedDomain(body) : req.url === '/web' ? seedWeb(body) : req.url === '/whatsapp' ? seedWhatsapp(body) : req.url === '/field' ? seedField(body) : req.url === '/field-otp' ? h.seedOtp(body.email, body.code, 'field') : req.url === '/category' ? seedCategory({ shopName: body.shopName, name: body.name }) : req.url === '/plan' ? seedPlan(body) : req.url === '/demo' ? seedDemo(body) : req.url === '/chat' ? seedChat() : req.url === '/ai' ? seedAi(body) : req.url === '/admin' ? seedAdmin(body) : req.url === '/support' ? seedSupport(body) : req.url === '/idle' ? seedIdle(body) : h.seedOtp(body.email, body.code)).then(
+      (req.url === '/fill-lists' ? fillLists(body.shopName ?? '') : req.url === '/fill-blog' ? fillBlog() : req.url === '/blog' ? seedBlog(body) : req.url === '/backdate' ? seedBackdate({ shopName: body.shopName, days: body.days }) : req.url === '/domain' ? seedDomain(body) : req.url === '/web' ? seedWeb(body) : req.url === '/whatsapp' ? seedWhatsapp(body) : req.url === '/field' ? seedField(body) : req.url === '/field-otp' ? h.seedOtp(body.email, body.code, 'field') : req.url === '/category' ? seedCategory({ shopName: body.shopName, name: body.name }) : req.url === '/plan' ? seedPlan(body) : req.url === '/demo' ? seedDemo(body) : req.url === '/chat' ? seedChat() : req.url === '/ai' ? seedAi(body) : req.url === '/admin' ? seedAdmin(body) : req.url === '/support' ? seedSupport(body) : req.url === '/idle' ? seedIdle(body) : h.seedOtp(body.email, body.code)).then(
         () => res.writeHead(204).end(),
         (err: unknown) => res.writeHead(500).end(String(err)),
       );

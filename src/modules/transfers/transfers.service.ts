@@ -1,4 +1,5 @@
-import { Types } from 'mongoose';
+import { type ClientSession, Types } from 'mongoose';
+import { afterCursor, page, sortOf } from '../../core/cursor';
 import { day, rupees } from '../../core/export';
 import { AppError } from '../../core/errors';
 import { once } from '../../core/idempotency';
@@ -17,8 +18,8 @@ import { emit } from '../notifications/notifications.service';
 import { ProductModel, type Product } from '../products/product.model';
 import { logoBytes } from '../shops/shop-logo';
 import { BatchModel } from '../stock/batch.model';
-import { applyMove, refreshRollups } from '../stock/stock.ledger';
-import { receiveBatch } from '../stock/stock.service';
+import { applyMoves, type MoveMeta, refreshRollups } from '../stock/stock.ledger';
+import { receiveBatches, type Receipt } from '../stock/stock.service';
 import type { Actor } from '../user/actor';
 import { StockTransferModel, type StockTransfer } from './transfer.model';
 
@@ -78,8 +79,9 @@ export async function send(t: TenantContext, actor: Actor, input: SendInput, ip?
       if (l.quantity > b.quantity) throw AppError.conflict(`Only ${left} left in batch ${b.batchNumber}`);
       const value = l.quantity * b.costPerBaseUnit;
       lines.push({ productId: p._id, productName: p.name, hsnCode: p.hsnCode, gstRate: p.gstRate, base: units.base, sale: units.sale, salePack: salePack(units), batchId: b._id, batchNumber: b.batchNumber, expiryDate: b.expiryDate, mrp: b.mrp, purchaseRate: b.purchaseRate, purchaseUnit: b.purchaseUnit, costPerBaseUnit: b.costPerBaseUnit, quantity: l.quantity, value, tax: kind === 'invoice' ? rhu(value * p.gstRate, 100) : 0 });
-      await applyMove(t.shopId, b._id, -l.quantity, { type: 'TRANSFER_OUT', refType: 'TRANSFER', refId: id, refNumber: number, reason: `To ${to.name}`, actor, at: now }, session);
     }
+    const move: MoveMeta = { type: 'TRANSFER_OUT', refType: 'TRANSFER', refId: id, refNumber: number, reason: `To ${to.name}`, actor, at: now };
+    await applyMoves(t.shopId, lines.map((l) => ({ batchId: l.batchId, qty: -l.quantity, meta: move })), session);
     const value = lines.reduce((s, l) => s + l.value, 0);
     const tax = lines.reduce((s, l) => s + l.tax, 0);
     await StockTransferModel.create([{ _id: id, fromShopId: from._id, toShopId: to._id, number, kind, status: 'sent', lines, value, tax, total: value + tax, from: party(from), to: party(to), note: input.note ?? '', sentByName: actor.name, sentAt: now }], { session });
@@ -94,7 +96,16 @@ export async function send(t: TenantContext, actor: Actor, input: SendInput, ip?
 const transferTitle = (from: string, n: number) => (n === 1 ? `1 medicine coming from ${from}` : `${String(n)} medicines coming from ${from}`);
 
 type Row = StockTransfer & { _id: Types.ObjectId };
-const rowsOf = (filter: Record<string, unknown>) => StockTransferModel.find(filter).sort({ sentAt: -1 }).limit(50).lean<Row[]>();
+const PAGE = 20;
+const SENT_AT = { field: 'sentAt', dir: -1 as const };
+/** One side's finished list: what this shop sent, or what it has already taken in (or the sender cancelled). */
+export async function past(t: TenantContext, way: 'in' | 'out', cursor?: string, limit = PAGE) {
+  const done: Row['status'][] = ['received', 'cancelled'];
+  const side = way === 'in' ? { toShopId: t.shopId, status: { $in: done } } : { fromShopId: t.shopId };
+  const rows = await StockTransferModel.find({ ...side, ...afterCursor(cursor, SENT_AT) }).sort(sortOf(SENT_AT)).limit(limit + 1).lean<Row[]>();
+  const { items, meta } = page(rows, limit, (r) => r.sentAt);
+  return { items: items.map((r) => shape(r, t.shopId)), meta };
+}
 const shape = (r: Row, here: Types.ObjectId) => ({
   id: String(r._id),
   number: r.number,
@@ -116,10 +127,10 @@ const shape = (r: Row, here: Types.ObjectId) => ({
   lines: r.lines.map((l) => ({ productName: l.productName, batchNumber: l.toBatchNumber ?? l.batchNumber, expiryDate: l.expiryDate, quantity: l.quantity, units: { base: l.base, sale: l.sale, salePack: l.salePack }, mrp: l.mrp, value: l.value })),
 });
 
-/** Transfers this shop sent or is to receive, newest first; incoming waiting ones on top. */
+/** Everything still on its way here, and the newest page of what came and went. */
 export async function list(t: TenantContext) {
-  const [incoming, outgoing, to] = await Promise.all([rowsOf({ toShopId: t.shopId }), rowsOf({ fromShopId: t.shopId }), targets(t)]);
-  return { incoming: incoming.map((r) => shape(r, t.shopId)), outgoing: outgoing.map((r) => shape(r, t.shopId)), shops: to };
+  const [waiting, came, went, to] = await Promise.all([StockTransferModel.find({ toShopId: t.shopId, status: 'sent' }).sort({ sentAt: -1 }).lean<Row[]>(), past(t, 'in'), past(t, 'out'), targets(t)]);
+  return { incoming: [...waiting.map((r) => shape(r, t.shopId)), ...came.items], outgoing: went.items, more: { in: came.meta.nextCursor, out: went.meta.nextCursor }, shops: to };
 }
 
 /** The receiving shop takes the stock in: same batch, expiry, MRP and cost; a medicine it doesn't have yet is added. */
@@ -130,25 +141,31 @@ export async function receive(t: TenantContext, actor: Actor, id: string, ip?: s
     if (!tr) throw AppError.notFound('Transfer not found');
     if (tr.status !== 'sent') throw AppError.conflict(tr.status === 'received' ? 'Already received' : 'The sender cancelled this transfer');
     const srcProducts = await ProductModel.find({ shopId: tr.fromShopId, _id: { $in: tr.lines.map((l) => l.productId) } }).session(session).lean();
-    const productIds: Types.ObjectId[] = [];
-    for (const l of tr.lines) {
+    const sources = tr.lines.map((l) => {
       const src = srcProducts.find((p) => p._id.equals(l.productId));
       if (!src) throw AppError.conflict(`${l.productName} was deleted in the sending shop`);
-      const p = (await ProductModel.findOne({ shopId: t.shopId, nameLower: src.nameLower }).session(session).lean()) ?? (await copyProduct(src, t.shopId, actor, session));
-      if (!p.isActive) await ProductModel.updateOne({ shopId: t.shopId, _id: p._id }, { $set: { isActive: true } }, { session });
-      const r = await receiveBatch(
-        t.shopId,
+      return src;
+    });
+    const here = await ProductModel.find({ shopId: t.shopId, nameLower: { $in: sources.map((p) => p.nameLower) } }).session(session).lean();
+    const mine = new Map([...here, ...(await copyProducts(sources.filter((src) => !here.some((p) => p.nameLower === src.nameLower)), t.shopId, actor, session))].map((p) => [p.nameLower, p]));
+    const asleep = here.filter((p) => !p.isActive).map((p) => p._id);
+    if (asleep.length) await ProductModel.updateMany({ shopId: t.shopId, _id: { $in: asleep } }, { $set: { isActive: true } }, { session });
+    const taking = tr.lines.map((l, i) => {
+      const p = mine.get(sources[i]?.nameLower ?? '');
+      if (!p) throw AppError.internal();
+      const receipt: Receipt = {
         p,
-        { batchNumber: l.batchNumber, expiry: l.expiryDate, mrp: l.mrp, rack: '', mrpChoice: 'separate' },
-        { source: 'transfer', quantity: l.quantity, freeQuantity: 0, purchaseRate: l.purchaseRate, purchaseUnit: l.purchaseUnit, costPerBaseUnit: l.costPerBaseUnit, transferId: tr._id, invoiceNumber: tr.number, refNumber: tr.number },
-        actor,
-        session,
-        now,
-      );
+        input: { batchNumber: l.batchNumber, expiry: l.expiryDate, mrp: l.mrp, rack: '', mrpChoice: 'separate' },
+        src: { source: 'transfer', quantity: l.quantity, freeQuantity: 0, purchaseRate: l.purchaseRate, purchaseUnit: l.purchaseUnit, costPerBaseUnit: l.costPerBaseUnit, transferId: tr._id, invoiceNumber: tr.number, refNumber: tr.number },
+      };
+      return { l, p, receipt };
+    });
+    const got = await receiveBatches(t.shopId, taking.map((x) => x.receipt), actor, session, now);
+    for (const [i, { l, p }] of taking.entries()) {
       l.toProductId = p._id;
-      l.toBatchNumber = r.batchNumber;
-      productIds.push(p._id);
+      l.toBatchNumber = got[i]?.batchNumber ?? '';
     }
+    const productIds = taking.map((x) => x.p._id);
     tr.set({ status: 'received', receivedByName: actor.name, receivedAt: now });
     await tr.save({ session });
     await refreshRollups(t.shopId, productIds, session, now);
@@ -162,18 +179,23 @@ export async function receive(t: TenantContext, actor: Actor, id: string, ip?: s
 
 type SrcProduct = Omit<Product, 'photo'> & { _id: Types.ObjectId };
 
-/** The sender's medicine, without stock, into the receiving shop — its category found by name, or added. */
-async function copyProduct(src: SrcProduct, shopId: Types.ObjectId, actor: Actor, session: Parameters<typeof receiveBatch>[5]) {
-  const cat = await CategoryModel.findOne({ shopId: src.shopId, _id: src.categoryId }).session(session).lean();
-  if (!cat) throw AppError.conflict(`${src.name} has no category in the sending shop`);
-  const mine = (await CategoryModel.findOne({ shopId, key: cat.key }).session(session).lean()) ?? (await CategoryModel.create([{ shopId, name: cat.name, key: cat.key, isSystem: cat.isSystem }], { session }))[0];
-  if (!mine) throw AppError.internal();
-  const [p] = await ProductModel.create(
-    [{ shopId, name: src.name, nameLower: src.nameLower, searchKey: src.searchKey, company: src.company, salt: src.salt, saltKey: src.saltKey, strength: src.strength, categoryId: mine._id, scheduleType: src.scheduleType, storageType: src.storageType, hsnCode: src.hsnCode, gstRate: src.gstRate, units: src.units, packSize: src.packSize, noExpiry: src.noExpiry, reorderLevel: src.reorderLevel, reorderQuantity: src.reorderQuantity, isActive: true, createdBy: oid(actor.id), createdByName: actor.name }],
+/** The sender's medicines, without stock, into the receiving shop — each category found by name, or added. */
+async function copyProducts(sources: SrcProduct[], shopId: Types.ObjectId, actor: Actor, session: ClientSession) {
+  const wanted = [...new Map(sources.map((p) => [p.nameLower, p])).values()];
+  const [first] = wanted;
+  if (!first) return [];
+  const cats = new Map((await CategoryModel.find({ shopId: first.shopId, _id: { $in: wanted.map((p) => p.categoryId) } }).session(session).lean()).map((c) => [String(c._id), c]));
+  const without = wanted.find((p) => !cats.has(String(p.categoryId)));
+  if (without) throw AppError.conflict(`${without.name} has no category in the sending shop`);
+  const keys = [...new Set([...cats.values()].map((c) => c.key))];
+  const mine = new Map((await CategoryModel.find({ shopId, key: { $in: keys } }).session(session).lean()).map((c) => [c.key, c._id]));
+  const missing = [...new Map([...cats.values()].filter((c) => !mine.has(c.key)).map((c) => [c.key, { shopId, name: c.name, key: c.key, isSystem: c.isSystem }])).values()];
+  if (missing.length) for (const c of await CategoryModel.insertMany(missing, { session })) mine.set(c.key, c._id);
+  const made = await ProductModel.insertMany(
+    wanted.map((src) => ({ shopId, name: src.name, nameLower: src.nameLower, searchKey: src.searchKey, company: src.company, salt: src.salt, saltKey: src.saltKey, strength: src.strength, categoryId: mine.get(cats.get(String(src.categoryId))?.key ?? ''), scheduleType: src.scheduleType, storageType: src.storageType, hsnCode: src.hsnCode, gstRate: src.gstRate, units: src.units, packSize: src.packSize, noExpiry: src.noExpiry, reorderLevel: src.reorderLevel, reorderQuantity: src.reorderQuantity, isActive: true, createdBy: oid(actor.id), createdByName: actor.name })),
     { session },
   );
-  if (!p) throw AppError.internal();
-  return p.toObject();
+  return made.map((p) => p.toObject());
 }
 
 /** The sender takes it back before it was received: the stock returns to the same batches. */
@@ -183,7 +205,8 @@ export async function cancel(t: TenantContext, actor: Actor, id: string, reason:
     const tr = await StockTransferModel.findOne({ _id: oid(id), fromShopId: t.shopId }).session(session);
     if (!tr) throw AppError.notFound('Transfer not found');
     if (tr.status !== 'sent') throw AppError.conflict(tr.status === 'received' ? 'Already received — it can’t be cancelled' : 'Already cancelled');
-    for (const l of tr.lines) await applyMove(t.shopId, l.batchId, l.quantity, { type: 'TRANSFER_CANCEL', refType: 'TRANSFER', refId: tr._id, refNumber: tr.number, reason, actor, at: now }, session);
+    const move: MoveMeta = { type: 'TRANSFER_CANCEL', refType: 'TRANSFER', refId: tr._id, refNumber: tr.number, reason, actor, at: now };
+    await applyMoves(t.shopId, tr.lines.map((l) => ({ batchId: l.batchId, qty: l.quantity, meta: move })), session);
     tr.set({ status: 'cancelled', cancelledByName: actor.name, cancelledAt: now, cancelReason: reason });
     await tr.save({ session });
     await refreshRollups(t.shopId, [...new Set(tr.lines.map((l) => String(l.productId)))].map(oid), session, now);

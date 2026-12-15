@@ -1,5 +1,4 @@
 import { Router, type Request, type Response } from 'express';
-import { z } from 'zod';
 import { asyncHandler } from '../../core/async-handler';
 import { needFeature, requireAnyPermission, requirePermission, shopAuth, tenantOf } from '../../core/middleware/tenant';
 import { validate } from '../../core/middleware/validate';
@@ -8,7 +7,7 @@ import { idParams } from '../../core/zod';
 import { actorOf } from '../user/actor';
 import * as svc from './customers.service';
 import { pointsLink, renewPointsLink } from '../loyalty/points-link';
-import { addUdhaarSchema, collectSchema, correctOldSchema, customerListSchema, customerSchema, doctorSchema, updateCustomerSchema, type AddUdhaarInput, type CollectInput, type CorrectOldInput, type CustomerInput, type CustomerListQuery, type DoctorInput, type UpdateCustomerInput } from './customers.validation';
+import { addUdhaarSchema, collectSchema, correctOldSchema, customerListSchema, customerSchema, doctorListSchema, doctorSchema, statementSchema, updateCustomerSchema, type AddUdhaarInput, type CollectInput, type CorrectOldInput, type CustomerInput, type CustomerListQuery, type DoctorInput, type DoctorListQuery, type UpdateCustomerInput } from './customers.validation';
 
 const idOf = (req: Request) => (req.params as { id: string }).id;
 
@@ -77,7 +76,7 @@ customersRouter.put(
 customersRouter.get('/:id/points-link', view, validate({ params: idParams }), asyncHandler(async (req: Request, res: Response) => { fetched(res, await pointsLink(tenantOf(req), idOf(req))); }));
 customersRouter.post('/:id/points-link', edit, validate({ params: idParams }), asyncHandler(async (req: Request, res: Response) => { sent(res, await renewPointsLink(tenantOf(req), await actorOf(req), idOf(req), req.ip), 'New points link made — the old one no longer opens'); }));
 
-customersRouter.get('/:id/ledger', view, validate({ params: idParams }), asyncHandler(async (req: Request, res: Response) => { fetched(res, await svc.ledger(tenantOf(req), idOf(req))); }));
+customersRouter.get('/:id/ledger', view, validate({ params: idParams, query: statementSchema }), asyncHandler(async (req: Request, res: Response) => { fetched(res, await svc.ledger(tenantOf(req), idOf(req), req.query)); }));
 
 customersRouter.post(
   '/:id/payments',
@@ -98,8 +97,8 @@ doctorsRouter.use(shopAuth);
 doctorsRouter.get(
   '/',
   requireAnyPermission(['pos', 'view'], ['customers', 'view']),
-  validate({ query: z.object({ q: z.string().trim().max(60).optional() }).strict() }),
-  asyncHandler(async (req: Request, res: Response) => { fetched(res, await svc.doctors(tenantOf(req), (req.query as { q?: string }).q)); }),
+  validate({ query: doctorListSchema }),
+  asyncHandler(async (req: Request, res: Response) => { const r = await svc.doctors(tenantOf(req), req.query as unknown as DoctorListQuery); fetched(res, r.items, r.meta); }),
 );
 
 // D113: keeping a doctors list is a plan module; picking or typing a doctor on a bill never locks.

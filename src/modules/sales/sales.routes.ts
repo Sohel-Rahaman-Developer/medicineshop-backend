@@ -4,16 +4,16 @@ import { sendFile } from '../../core/export';
 import { needFeature, requirePermission, shopAuth, tenantOf } from '../../core/middleware/tenant';
 import { validate } from '../../core/middleware/validate';
 import { created, fetched, sent } from '../../core/response';
-import { idParams } from '../../core/zod';
+import { idList, idParams } from '../../core/zod';
 import { AppError } from '../../core/errors';
 import { rangeSchema } from '../purchases/purchases.validation';
 import { actorOf } from '../user/actor';
 import { attach, photoOf } from '../attachments/attachments.service';
 import { photoSchema } from '../purchases/purchases.routes';
-import type { z } from 'zod';
+import { z } from 'zod';
 import { readRx, rxReadSchema } from '../ai/rx-ai';
 import { findSalt, findSaltSchema } from '../ai/salt-ai';
-import { sameSaltOf } from './same-salt';
+import { sameSaltMany, sameSaltOf } from './same-salt';
 import * as returns from './sale-returns.service';
 import { billPdf, returnPdf } from './sale.pdf';
 import * as offline from './offline.service';
@@ -75,6 +75,15 @@ posRouter.post(
 );
 
 // D110: the same salt in stock — for a medicine out of stock (free), or one the shop never kept (the AI, after a yes).
+posRouter.get(
+  '/same-salt',
+  requirePermission('pos', 'view'),
+  validate({ query: z.object({ ids: idList(50) }).strict() }),
+  asyncHandler(async (req: Request, res: Response) => {
+    fetched(res, await sameSaltMany(tenantOf(req), (req.query as unknown as { ids: string[] }).ids));
+  }),
+);
+
 posRouter.get(
   '/same-salt/:id',
   requirePermission('pos', 'view'),

@@ -23,9 +23,9 @@ const auditSchema = new Schema(
   { timestamps: { createdAt: true, updatedAt: false }, versionKey: false },
 );
 
-auditSchema.index({ shopId: 1, createdAt: -1 });
-auditSchema.index({ shopId: 1, userId: 1, createdAt: -1 });
-auditSchema.index({ shopId: 1, module: 1, createdAt: -1 });
+auditSchema.index({ shopId: 1, createdAt: -1, _id: -1 });
+auditSchema.index({ shopId: 1, userId: 1, createdAt: -1, _id: -1 });
+auditSchema.index({ shopId: 1, module: 1, createdAt: -1, _id: -1 });
 auditSchema.index({ shopId: 1, fy: 1 });
 auditSchema.plugin(tenantScoped);
 
@@ -47,4 +47,10 @@ export interface AuditEntry {
 
 export async function audit(entry: AuditEntry, session?: ClientSession): Promise<void> {
   await AuditLogModel.create([{ ...entry, fy: fyOf(new Date()) }], { session });
+}
+
+/** Many lines of one save in one write. */
+export async function auditMany(entries: AuditEntry[], session?: ClientSession): Promise<void> {
+  const fy = fyOf(new Date());
+  if (entries.length) await AuditLogModel.insertMany(entries.map((e) => ({ ...e, fy })), { session });
 }

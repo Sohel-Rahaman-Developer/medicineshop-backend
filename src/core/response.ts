@@ -7,6 +7,8 @@ export interface Meta {
   hasMore?: boolean;
   limit?: number;
   total?: number;
+  /** Rows per group, when a list can be opened group by group. */
+  groups?: { id: string | null; name: string; count: number }[];
 }
 
 export function sent(res: Response, data: unknown, message: string, status = 200): void {
