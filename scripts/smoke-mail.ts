@@ -186,6 +186,33 @@ async function main() {
   }
   smtp.state.slowMs = 0;
 
+  section('8. Partner password: the same errors, lock and time for a stranger');
+  const { FieldPasswordTryModel } = await import('../src/modules/field/field.model.js');
+  const bcrypt = (await import('bcryptjs')).default;
+  await RateHitModel.deleteMany({});
+  await FieldStaffModel.updateOne({ email: 'partner@mail.test' }, { $set: { passwordHash: await bcrypt.hash('Kolkata#2026', 12) } });
+  await FieldStaffModel.create({ email: 'nopass@mail.test', status: 'active', code: 'NOPASS1', createdBy: 'Root' });
+  await FieldStaffModel.create({ email: 'off@mail.test', status: 'disabled', code: 'OFF1', createdBy: 'Root', passwordHash: await bcrypt.hash('Kolkata#2026', 12) });
+  const login = async (email: string, password: string) => { const at = performance.now(); const r = await h.client({ origin: 'http://localhost:3001' }).post('/field/auth/password', { email, password }); return { status: r.status, said: err(r), ms: performance.now() - at }; };
+  await login('warmup@mail.test', 'wrong-pass');
+  const seen: Record<string, { said: string; ms: number }> = {};
+  for (const email of ['partner@mail.test', 'stranger@mail.test', 'nopass@mail.test', 'off@mail.test']) {
+    const out = [];
+    for (let i = 0; i < 7; i++) out.push(await login(email, 'wrong-pass'));
+    seen[email] = { said: out.map((o) => `${String(o.status)} ${o.said}`).join('|'), ms: out.slice(0, 5).map((o) => o.ms).sort((a, b) => a - b)[2] ?? 0 };
+  }
+  const real = seen['partner@mail.test'];
+  check('7 wrong passwords: partner, stranger, no password yet and turned off all read the same', Object.values(seen).every((s) => s.said === real?.said), JSON.stringify(seen));
+  check('…5 wrong, then the lock', (real?.said.split('|').filter((s) => s.includes('Too many wrong passwords')).length ?? 0) === 2, real?.said);
+  check('a wrong try takes as long for a stranger (within a third)', Object.values(seen).every((s) => Math.abs(s.ms - (real?.ms ?? 0)) < (real?.ms ?? 0) / 3), Object.entries(seen).map(([k, v]) => `${k} ${v.ms.toFixed(0)} ms`).join(', '));
+  check('locked: the right password waits too', (await login('partner@mail.test', 'Kolkata#2026')).status === 401);
+  await FieldPasswordTryModel.updateMany({}, { $set: { lockedUntil: new Date(Date.now() - 1000) } });
+  check('after the 15 minutes the right password signs in, and the count starts afresh', (await login('partner@mail.test', 'Kolkata#2026')).status === 200 && (await FieldPasswordTryModel.countDocuments()) === 4);
+  await RateHitModel.deleteMany({});
+  const together = await Promise.all(Array.from({ length: 9 }, () => login('partner@mail.test', 'wrong-pass')));
+  check('9 tries sent together: 5 are checked, 4 meet the lock', together.filter((t) => t.said.includes('Too many wrong passwords')).length === 4, together.map((t) => t.said).join('|'));
+  check('no typed email is kept readable', !(await FieldPasswordTryModel.find().lean()).some((t) => t._id.includes('@')));
+
   await h.close();
   await new Promise<void>((resolve) => smtp.server.close(() => { resolve(); }));
   finish();

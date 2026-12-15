@@ -17,8 +17,6 @@ const staffSchema = new Schema(
     moreCodes: { type: [{ _id: false, code: { type: String, required: true }, trialDays: { type: Number } }], default: [] },
     status: { type: String, enum: ['active', 'disabled'], required: true, default: 'active' },
     passwordHash: { type: String },
-    failedLogins: { type: Number, required: true, default: 0 },
-    lockedUntil: { type: Date },
     lastLoginAt: { type: Date },
     createdBy: { type: String, required: true },
   },
@@ -26,6 +24,19 @@ const staffSchema = new Schema(
 );
 staffSchema.index({ 'moreCodes.code': 1 });
 export const FieldStaffModel = model('FieldStaff', staffSchema);
+
+/** Wrong passwords per typed email (hashed), partner or not, so a lock never tells who is one. Gone after a quiet day. */
+const passwordTrySchema = new Schema(
+  {
+    _id: { type: String, required: true },
+    fails: { type: Number, required: true },
+    lockedUntil: { type: Date },
+    expiresAt: { type: Date, required: true },
+  },
+  { versionKey: false },
+);
+passwordTrySchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
+export const FieldPasswordTryModel = model('FieldPasswordTry', passwordTrySchema);
 
 const sessionSchema = new Schema(
   {

@@ -12,6 +12,17 @@ export interface ReleaseNote {
 
 export const CHANGELOG: ReleaseNote[] = [
   {
+    version: '1.76.2',
+    date: '2026-12-15',
+    title: 'Partner password sign-in gives nothing away',
+    shop: [],
+    admin: [
+      'A wrong password on the Partner sign-in gets the same answer, in the same time, whether or not the email is a partner — the 15-minute wait after 5 wrong passwords too. An email code still works meanwhile.',
+      'Passwords sent all at once can no longer slip past the 5-try limit.',
+    ],
+    api: ['POST /field/auth/password counts tries per typed email (kept hashed, gone after a quiet day), no longer on the partner’s own record.'],
+  },
+  {
     version: '1.76.1',
     date: '2026-12-15',
     title: 'Sign-in no longer hints who is on the team',

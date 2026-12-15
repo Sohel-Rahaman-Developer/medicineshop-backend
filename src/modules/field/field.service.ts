@@ -12,7 +12,7 @@ import { normCode } from '../referral/referral.service';
 import { ShopModel } from '../shops/shop.model';
 import { SubscriptionPaymentModel } from '../subscription/billing.model';
 import { SubscriptionModel, statusAt } from '../subscription/subscription.model';
-import type { FieldActor } from './field-auth';
+import { forgetPasswordTries, type FieldActor } from './field-auth';
 import { FieldSessionModel, FieldStaffModel, ShopDraftModel, ShopStaffLinkModel } from './field.model';
 
 const DAY = 86_400_000;
@@ -188,9 +188,10 @@ export async function adminCreate(a: AdminActor, input: { email: string; code: s
 export async function adminUpdate(a: AdminActor, id: string, input: { action: 'disable' | 'enable' | 'reset-password' }, reason: string, ip?: string) {
   const s = await FieldStaffModel.findById(id);
   if (!s) throw AppError.notFound('Partner not found');
-  if (input.action === 'reset-password') s.set({ passwordHash: undefined, failedLogins: 0, lockedUntil: undefined });
+  if (input.action === 'reset-password') s.set({ passwordHash: undefined });
   else s.set({ status: input.action === 'disable' ? 'disabled' : 'active' });
   await s.save();
+  if (input.action === 'reset-password') await forgetPasswordTries(s.email);
   if (input.action !== 'enable') await FieldSessionModel.updateMany({ staffId: s._id, revokedAt: null }, { $set: { revokedAt: new Date() } });
   const what = { disable: 'turned off', enable: 'turned on', 'reset-password': 'cleared the password of' }[input.action];
   await log(a, `field_staff_${input.action}`, reason, `${what} partner ${s.email} (${s.code})`, undefined, undefined, ip);
