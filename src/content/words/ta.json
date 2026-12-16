@@ -1160,5 +1160,9 @@
   "You already asked for a call. Cancel it to pick other times.": "நீங்கள் ஏற்கனவே call கேட்டுள்ளீர்கள். வேறு நேரங்களைத் தேர்ந்தெடுக்க அதை ரத்து செய்யுங்கள்.",
   "No open call request": "திறந்த call கோரிக்கை எதுவும் இல்லை",
   "Your plan now runs till {till}.": "உங்கள் plan இப்போது {till} வரை இயங்கும்.",
-  "Open MedBox24": "MedBox24-ஐத் திறங்கள்"
+  "Open MedBox24": "MedBox24-ஐத் திறங்கள்",
+  "Thank you! 1 more month free": "நன்றி! மேலும் 1 மாதம் இலவசம்",
+  "Thank you! {months} more months free": "நன்றி! மேலும் {months} மாதங்கள் இலவசம்",
+  "{shop}, the shop you referred, now bills on MedBox24 regularly. Your plan runs till {till}.": "நீங்கள் refer செய்த {shop} இப்போது MedBox24-இல் தொடர்ந்து bill போடுகிறது. உங்கள் plan {till} வரை இருக்கும்.",
+  "Both shops have the same owner — a referral is for another owner’s shop": "இரண்டு கடைகளுக்கும் ஒரே உரிமையாளர் — referral வேறொரு உரிமையாளரின் கடைக்கு மட்டுமே"
 }

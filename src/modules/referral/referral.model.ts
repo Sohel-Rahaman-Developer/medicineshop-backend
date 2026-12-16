@@ -10,9 +10,10 @@ const settingsSchema = new Schema(
     /** The new shop's discount on its first payment, made within `newShopDays` of joining. */
     newShopPct: { type: Number, required: true, default: 10 },
     newShopDays: { type: Number, required: true, default: 30 },
-    /** The referrer's discount on one payment, once the new shop has paid `qualifyMonths` without a break. */
-    rewardPct: { type: Number, required: true, default: 10 },
-    qualifyMonths: { type: Number, required: true, default: 3 },
+    /** D129: months free for the referrer, once the new shop has bills on `needDays` of 30 days in a row and `needProducts` products. */
+    rewardMonths: { type: Number, required: true, default: 2 },
+    needDays: { type: Number, required: true, default: 20 },
+    needProducts: { type: Number, required: true, default: 50 },
     updatedBy: { type: String },
   },
   { timestamps: true, versionKey: false },
@@ -28,14 +29,19 @@ const referralSchema = new Schema(
     code: { type: String, required: true },
     newShopPct: { type: Number, required: true },
     newShopUntil: { type: Date, required: true },
-    rewardPct: { type: Number, required: true },
-    qualifyDays: { type: Number, required: true },
+    /** D129: `use` = free months for real use; a referral made before it stays `paid` (a % off after paid months). */
+    rule: { type: String, enum: ['paid', 'use'], required: true, default: 'paid' },
+    rewardMonths: { type: Number },
+    needDays: { type: Number },
+    needProducts: { type: Number },
+    rewardPct: { type: Number, required: true, default: 0 },
+    qualifyDays: { type: Number, required: true, default: 0 },
     status: { type: String, enum: ['pending', 'qualified'], required: true, default: 'pending' },
     /** Paid days in a row so far (yearly counts as 365). */
     streakDays: { type: Number, required: true, default: 0 },
     qualifiedAt: { type: Date },
     welcomePaymentId: { type: Schema.Types.ObjectId },
-    reward: { type: String, enum: ['none', 'ready', 'used'], required: true, default: 'none' },
+    reward: { type: String, enum: ['none', 'ready', 'used', 'given'], required: true, default: 'none' },
     rewardPaymentId: { type: Schema.Types.ObjectId },
     rewardUsedAt: { type: Date },
     setBy: { type: String, required: true },
@@ -45,5 +51,7 @@ const referralSchema = new Schema(
 referralSchema.index({ createdAt: -1, _id: -1 });
 referralSchema.index({ referrerShopId: 1, createdAt: -1 });
 referralSchema.index({ referrerShopId: 1, reward: 1, qualifiedAt: 1 });
+// The hourly look at who has earned it.
+referralSchema.index({ rule: 1, status: 1 });
 export const ReferralModel = model('Referral', referralSchema);
 export type Referral = InferSchemaType<typeof referralSchema>;

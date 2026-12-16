@@ -12,6 +12,23 @@ export interface ReleaseNote {
 
 export const CHANGELOG: ReleaseNote[] = [
   {
+    version: '1.77.0',
+    date: '2026-12-16',
+    title: 'Refer a shop — get 2 months free',
+    shop: [
+      'Subscription → Refer a shop: give your code to another medicine shop. When they make bills on 20 days within any 30 days and add 50 products, 2 months are added to your plan by themselves and the bell tells you. Days their shop is closed are fine.',
+      'Each shop you referred shows how far it is: days with a bill and products added.',
+      'A shop you referred before today stays on the terms it joined with.',
+    ],
+    admin: [
+      'Referrals: the referrer’s reward is now free months, not a % off. You set the months, the days with a bill and the number of products; the new shop’s first-payment discount stays as it was.',
+      'The months are given by themselves within an hour, once per referred shop. The list shows how far each new shop is.',
+      'Set referrer: if the shop already meets the terms the months come at once. Two shops of the same owner can’t refer each other.',
+      'Admin sign-in shows the email you typed in full on the code page, so a typing mistake is easy to see.',
+    ],
+    api: ['PUT /admin/referrals/settings takes rewardMonths (0–12), needDays (1–30) and needProducts (0–5000) instead of rewardPct and qualifyMonths; GET /referral returns the same three. Each referral has use { months, needDays, needProducts, days, products }, or null when it was made on the older percent terms; reward gains “given”. New notification type REFERRAL_REWARD (always on).', 'semver 6.3.2 / 7.8.6 in all three apps (GHSA-rfgr-cjwv-66j6).'],
+  },
+  {
     version: '1.76.2',
     date: '2026-12-15',
     title: 'Partner password sign-in gives nothing away',

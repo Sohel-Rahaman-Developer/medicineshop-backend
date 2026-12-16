@@ -46,3 +46,13 @@ export function istClock(at: Date): string {
   const ist = new Date(at.getTime() + IST_OFFSET_MS);
   return `${String(ist.getUTCHours()).padStart(2, '0')}:${String(ist.getUTCMinutes()).padStart(2, '0')}`;
 }
+
+/** Same day n months on; the 31st becomes the month's last day. */
+export function addMonths(at: Date, n: number) {
+  const x = new Date(at);
+  const day = x.getUTCDate();
+  x.setUTCDate(1);
+  x.setUTCMonth(x.getUTCMonth() + n);
+  x.setUTCDate(Math.min(day, new Date(Date.UTC(x.getUTCFullYear(), x.getUTCMonth() + 1, 0)).getUTCDate()));
+  return x;
+}

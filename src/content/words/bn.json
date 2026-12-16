@@ -1160,5 +1160,9 @@
   "You already asked for a call. Cancel it to pick other times.": "আপনি আগেই কল চেয়েছেন। অন্য সময় বাছতে সেটা বাতিল করুন।",
   "No open call request": "কোনো খোলা কলের অনুরোধ নেই",
   "Your plan now runs till {till}.": "আপনার প্ল্যান এখন {till} পর্যন্ত চলবে।",
-  "Open MedBox24": "MedBox24 খুলুন"
+  "Open MedBox24": "MedBox24 খুলুন",
+  "Thank you! 1 more month free": "ধন্যবাদ! আরও 1 মাস ফ্রি",
+  "Thank you! {months} more months free": "ধন্যবাদ! আরও {months} মাস ফ্রি",
+  "{shop}, the shop you referred, now bills on MedBox24 regularly. Your plan runs till {till}.": "{shop}, যাদের আপনি refer করেছিলেন, এখন MedBox24-এ নিয়মিত বিল করছে। আপনার plan {till} পর্যন্ত চলবে।",
+  "Both shops have the same owner — a referral is for another owner’s shop": "দুটো দোকানের মালিক একই — referral অন্য মালিকের দোকানের জন্য"
 }

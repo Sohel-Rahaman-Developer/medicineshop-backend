@@ -1160,5 +1160,9 @@
   "You already asked for a call. Cancel it to pick other times.": "మీరు ఇప్పటికే call అడిగారు. వేరే సమయాలు ఎంచుకోవడానికి దాన్ని రద్దు చేయండి.",
   "No open call request": "తెరిచి ఉన్న call అభ్యర్థన ఏదీ లేదు",
   "Your plan now runs till {till}.": "మీ plan ఇప్పుడు {till} వరకు నడుస్తుంది.",
-  "Open MedBox24": "MedBox24 తెరవండి"
+  "Open MedBox24": "MedBox24 తెరవండి",
+  "Thank you! 1 more month free": "ధన్యవాదాలు! మరో 1 నెల ఉచితం",
+  "Thank you! {months} more months free": "ధన్యవాదాలు! మరో {months} నెలలు ఉచితం",
+  "{shop}, the shop you referred, now bills on MedBox24 regularly. Your plan runs till {till}.": "మీరు refer చేసిన {shop} ఇప్పుడు MedBox24 లో క్రమం తప్పకుండా bill చేస్తోంది. మీ plan {till} వరకు ఉంటుంది.",
+  "Both shops have the same owner — a referral is for another owner’s shop": "రెండు దుకాణాలకూ యజమాని ఒక్కరే — referral వేరే యజమాని దుకాణానికి మాత్రమే"
 }

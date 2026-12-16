@@ -120,6 +120,21 @@ export async function shopWork(shopId: Types.ObjectId, now = new Date()) {
   };
 }
 
+/** Days with a bill since a day, and products now, for many shops in two reads. */
+export async function useIn(ids: Types.ObjectId[], since: Date) {
+  if (!ids.length) return new Map<string, { days: string[]; products: number }>();
+  const [p, b] = await Promise.all([
+    ProductModel.aggregate<{ _id: Types.ObjectId; n: number }>([{ $match: { shopId: { $in: ids }, isActive: true } }, { $group: { _id: '$shopId', n: { $sum: 1 } } }]),
+    billsByDay<{ _id: Types.ObjectId; days: string[] }>([
+      { $match: { shopId: { $in: ids }, billDate: { $gte: istDayStart(since) }, status: { $ne: 'cancelled' } } },
+      { $group: { _id: '$shopId', days: { $addToSet: { $dateToString: { format: '%Y-%m-%d', date: '$billDate', timezone: 'Asia/Kolkata' } } } } },
+    ]),
+  ]);
+  const products = new Map(p.map((x) => [String(x._id), x.n]));
+  const days = new Map(b.map((x) => [String(x._id), x.days]));
+  return new Map(ids.map((id) => [String(id), { days: days.get(String(id)) ?? [], products: products.get(String(id)) ?? 0 }]));
+}
+
 /** Products and bills in the last 7 days for one page of the shops list. */
 export async function listCounts(ids: Types.ObjectId[], now = new Date()) {
   if (!ids.length) return new Map<string, { products: number; bills7: number; inRow: number }>();

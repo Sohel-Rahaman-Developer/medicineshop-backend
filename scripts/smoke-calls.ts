@@ -162,6 +162,17 @@ async function main() {
   const used = await ShopModel.findById(shop).select('lastBillAt lastProductAt').lean<{ lastBillAt?: Date | null; lastProductAt?: Date | null }>();
   check('…with the right newest bill and product', Boolean(used?.lastBillAt && used.lastProductAt));
 
+  const { ReferralModel } = await import('../src/modules/referral/referral.model.js');
+  const { settleUse } = await import('../src/modules/referral/referral.service.js');
+  const others = await ShopModel.find({ name: /^Shop \d+$/ }).select('_id').lean();
+  await ShopModel.updateMany({ _id: { $in: others.map((o) => o._id) } }, { $set: { lastBillAt: new Date() } }, { timestamps: false });
+  await ReferralModel.insertMany(others.map((o) => ({ referrerShopId: shop, refereeShopId: o._id, source: 'signup', code: 'CALLS', rule: 'use', newShopPct: 10, newShopUntil: new Date(), rewardMonths: 2, needDays: 20, needProducts: 50, setBy: 'Test' })));
+  calls = 0;
+  const earned = await settleUse();
+  check(`who has earned the referral months, for ${String(others.length)} waiting shops, in ${String(calls)} calls`, others.length === 20 && earned === 0 && calls === 3);
+  const refer = await count(() => owner.get('/referral'));
+  check(`the Refer a shop card with ${String(others.length)} shops (${String(refer.n)} calls)`, refer.res.status === 200 && refer.seen.filter((x) => /^(products|sales)\./.test(x)).length === 2, most(refer.seen));
+
   section('8. Two counters at once, and one batch on many rows');
   await importing([0, 1].map((i) => row(`Race Tab ${String(i)}`, i, { quantity: '4' })));
   await importing([0, 1].map((i) => row(`Busy Tab ${String(i)}`, i, { quantity: '40' })));

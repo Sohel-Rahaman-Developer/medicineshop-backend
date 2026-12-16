@@ -23,7 +23,7 @@ async function main() {
   const { SubscriptionModel } = await import('../src/modules/subscription/subscription.model.js');
   const { SubscriptionPaymentModel } = await import('../src/modules/subscription/billing.model.js');
   const { totpAt } = await import('../src/utils/totp.js');
-  const { addMonths } = await import('../src/modules/admin/admin.service.js');
+  const { addMonths } = await import('../src/utils/date.js');
   const step = () => Math.floor(Date.now() / 30_000);
 
   // One shop to look after.

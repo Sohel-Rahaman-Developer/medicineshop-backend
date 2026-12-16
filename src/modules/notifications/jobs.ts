@@ -15,6 +15,7 @@ import { MembershipModel } from '../memberships/membership.model';
 import { SaleReturnModel } from '../sales/sale-return.model';
 import { SaleModel } from '../sales/sale.model';
 import { ShopModel } from '../shops/shop.model';
+import { settleUse } from '../referral/referral.service';
 import { reconcile } from '../subscription/reconcile';
 import { UserModel } from '../user/user.model';
 import { liveAlerts, type Alert } from './alerts.service';
@@ -273,6 +274,15 @@ export async function tick(now = new Date()) {
       logger.error({ err }, 'Shop usage refresh failed');
       await signal('job_fail', now);
     });
+  }
+  // D129: a referred shop that now bills regularly → its referrer's free months, once an hour.
+  if (await claim(`referral:${now.toISOString().slice(0, 13)}`, now)) {
+    const given = await settleUse(now).catch(async (err: unknown) => {
+      logger.error({ err }, 'Referral rewards failed');
+      await signal('job_fail', now);
+      return 0;
+    });
+    if (given) ran.push(`referral:${String(given)}`);
   }
   // The demo shop's bills keep up with the clock, and it starts afresh each night; it runs beside the tick.
   if (await claim(`demo:${now.toISOString().slice(0, 15)}`, now)) {

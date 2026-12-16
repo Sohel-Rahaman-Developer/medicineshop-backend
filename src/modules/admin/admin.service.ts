@@ -2,7 +2,7 @@ import { Types } from 'mongoose';
 import { afterCursor, page, sortOf } from '../../core/cursor';
 import { AppError } from '../../core/errors';
 import { inr } from '../../utils/money';
-import { dayLabel, istDayStart } from '../../utils/date';
+import { addMonths, dayLabel, istDayStart } from '../../utils/date';
 import { emit } from '../notifications/notifications.service';
 import { listCounts, stageFilter, stageOf, type Stage } from '../activity/work.service';
 import { env } from '../../config/env';
@@ -14,6 +14,7 @@ import { autopayOf, refund, stopAutopay } from '../subscription/autopay';
 import { allPlans, packageList, plansFor, recordManual, shapePayment } from '../subscription/subscription.service';
 import { FEATURES, type Feature, type Tier } from '../subscription/features';
 import { forgetPlanFeatures } from '../subscription/plan-access';
+import { addPlanTime } from '../subscription/plan-time';
 import { ShopTermsModel, setPrices } from '../subscription/terms';
 import * as retention from '../retention/retention';
 import { EmailJobModel, queueMail } from '../../services/mail-queue';
@@ -164,17 +165,12 @@ export async function setStatus(a: AdminActor, id: string, status: 'active' | 's
   await log(a, status === 'suspended' ? 'shop_suspend' : 'shop_activate', reason, status === 'suspended' ? 'suspended the shop' : 'turned the shop back on', { id: doc._id, name: doc.name }, { before, after: status }, ip);
 }
 
-/** More time on the current plan; a running one grows from its end, an ended one restarts from today. */
 async function addTime(a: AdminActor, id: string, later: (from: Date) => Date, action: string, reason: string, what: (end: Date) => string, ip: string | undefined, now: Date) {
   const shopId = new Types.ObjectId(id);
   const doc = await ShopModel.findById(shopId).select('name').lean();
-  const sub = await SubscriptionModel.findOne({ shopId });
-  if (!doc || !sub) throw AppError.notFound('Shop not found');
-  const from = statusAt(sub, now) === 'trial' || statusAt(sub, now) === 'active' ? sub.endDate : now;
-  const end = later(from);
-  const before = sub.endDate;
-  sub.set({ endDate: end, status: statusAt({ status: sub.status === 'cancelled' ? 'active' : sub.status, planCode: sub.planCode, endDate: end }, now), ...(sub.planCode === 'trial' ? { trialExtensions: sub.trialExtensions + 1 } : {}), cancelledAt: undefined, cancelReason: undefined });
-  await sub.save();
+  const t = doc ? await addPlanTime(shopId, later, now) : null;
+  if (!doc || !t) throw AppError.notFound('Shop not found');
+  const { before, end } = t;
   await log(a, action, reason, what(end), { id: shopId, name: doc.name }, { before, after: end }, ip);
   return { endDate: end, shopId };
 }
@@ -194,16 +190,6 @@ export async function extend(a: AdminActor, id: string, days: number, reason: st
 }
 
 export const REWARD_MONTHS = 2;
-/** Same day n months on; the 31st becomes the month's last day. */
-export function addMonths(at: Date, n: number) {
-  const x = new Date(at);
-  const day = x.getUTCDate();
-  x.setUTCDate(1);
-  x.setUTCMonth(x.getUTCMonth() + n);
-  x.setUTCDate(Math.min(day, new Date(Date.UTC(x.getUTCFullYear(), x.getUTCMonth() + 1, 0)).getUTCDate()));
-  return x;
-}
-
 /** A serious problem or a useful idea sent on WhatsApp and accepted: 2 months free, and the owner is thanked in the app. */
 export async function reward(a: AdminActor, id: string, reason: string, ip?: string, now = new Date()) {
   const r = await addTime(a, id, (from) => addMonths(from, REWARD_MONTHS), 'report_reward', reason, (end) => `gave ${String(REWARD_MONTHS)} months free for a report — now valid till ${end.toISOString().slice(0, 10)}`, ip, now);
@@ -336,7 +322,7 @@ export async function referrals(q: { cursor?: string; limit: number } = { limit:
 export async function saveReferral(a: AdminActor, input: ReferralSettings, reason: string, ip?: string) {
   const before = await referralSettings();
   const after = await saveReferralSettings(input, a.name);
-  await log(a, 'referral_settings', reason, `changed referral settings: ${after.enabled ? 'on' : 'off'}, new shop ${String(after.newShopPct)}% within ${String(after.newShopDays)} days, referrer ${String(after.rewardPct)}% after ${String(after.qualifyMonths)} months in a row`, undefined, { before, after }, ip);
+  await log(a, 'referral_settings', reason, `changed referral settings: ${after.enabled ? 'on' : 'off'}, new shop ${String(after.newShopPct)}% within ${String(after.newShopDays)} days, referrer ${String(after.rewardMonths)} months free after bills on ${String(after.needDays)} of 30 days and ${String(after.needProducts)} products`, undefined, { before, after }, ip);
   return referrals();
 }
 
