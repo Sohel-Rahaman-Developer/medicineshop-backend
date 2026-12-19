@@ -9,6 +9,8 @@ import { AppError } from '../../core/errors';
 import { day, dayTime, pdfTable, rupees, sendFile, xlsx, type Column } from '../../core/export';
 import { reportByKey, reportList, type Cell, type Col, type Params, type Row } from './catalog';
 import { analytics } from './analytics.service';
+import { summaryPdf } from './summary.pdf';
+import { istIsoDay } from '../../utils/date';
 import { gstinFamily } from '../branches/branches.service';
 import { gstMonth } from './gst.service';
 import * as pnl from './pnl.service';
@@ -28,20 +30,21 @@ const rangeSchema = z
 const month = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Use a month like 2026-10');
 const monthSchema = z.object({ month }).strict();
 const scope = z.enum(['shop', 'gstin']).optional();
-const gstQuery = z.object({ month, scope }).strict();
-const reportQuery = z.object({ from: istDay.optional(), to: istDay.optional(), month: month.optional(), format: z.enum(['xlsx', 'pdf']).optional(), scope }).strict();
+const imported = z.literal('1').optional();
+const gstQuery = z.object({ month, scope, imported }).strict();
+const reportQuery = z.object({ from: istDay.optional(), to: istDay.optional(), month: month.optional(), format: z.enum(['xlsx', 'pdf']).optional(), scope, imported }).strict();
 const keyParams = z.object({ key: z.string().regex(/^[a-z0-9-]{1,40}$/) }).strict();
 
 const IST = 5.5 * 60 * 60 * 1000;
 const thisMonth = () => new Date(Date.now() + IST).toISOString().slice(0, 7);
 
 /** Range reports need from + to (≤ about a year); month reports a month; the rest take nothing. */
-function paramsOf(range: 'range' | 'none' | 'month', q: { from?: Date; to?: Date; month?: string }): Params {
+function paramsOf(range: 'range' | 'none' | 'month', q: { from?: Date; to?: Date; month?: string; imported?: '1' }): Params {
   if (range === 'range') {
     if (!q.from || !q.to) throw AppError.validation('Choose a date range', [{ field: 'query.from', message: 'From and To are needed' }]);
     if (q.from > q.to || q.to.getTime() - q.from.getTime() > 400 * 24 * 60 * 60 * 1000) throw AppError.validation('Choose a range of at most about a year', [{ field: 'query.to', message: 'Range too long or reversed' }]);
   }
-  return { from: q.from ?? new Date(0), to: q.to ?? new Date(), month: q.month ?? thisMonth() };
+  return { from: q.from ?? new Date(0), to: q.to ?? new Date(), month: q.month ?? thisMonth(), imported: q.imported === '1' };
 }
 
 const cellText = (col: Col, v: Cell | undefined) => {
@@ -163,10 +166,10 @@ reportsRouter.get(
   '/gst',
   validate({ query: gstQuery }),
   asyncHandler(async (req: Request, res: Response) => {
-    const q = req.query as { month: string; scope?: 'shop' | 'gstin' };
+    const q = req.query as { month: string; scope?: 'shop' | 'gstin'; imported?: '1' };
     const all = await together(req, q.scope);
     const shared = all.fam.shops.length ? { gstin: all.fam.gstin, shops: all.fam.shops.map((s) => ({ id: String(s.id), name: s.name })) } : null;
-    fetched(res, { ...(await gstMonth(tenantOf(req), q.month, new Date(), all.shops)), scope: all.shops ? 'gstin' : 'shop', shared });
+    fetched(res, { ...(await gstMonth(tenantOf(req), q.month, new Date(), all.shops, q.imported === '1')), scope: all.shops ? 'gstin' : 'shop', shared });
   }),
 );
 
@@ -280,6 +283,24 @@ reportsRouter.get(
     const r = await tallyMonth(tenantOf(req), q.month);
     const xml = q.part === 'ledgers' ? ledgersXml(r.ledgers) : vouchersXml(r.vouchers);
     sendFile(res, Buffer.from(xml, 'utf8'), `Tally ${q.part === 'ledgers' ? '1 ledgers' : '2 entries'} ${q.month}`, 'xml');
+  }),
+);
+
+const summaryPlan: RequestHandler = (req, _res, next) => {
+  const need = featureOfReport('sales-summary');
+  next(!need || tenantOf(req).features.includes(need) ? undefined : AppError.upgrade(need, reportByKey('sales-summary')?.name ?? need));
+};
+// The owner's designed summary of any range; behind the Sales summary report's own lock.
+reportsRouter.get(
+  '/summary/pdf',
+  requirePermission('reports', 'export'),
+  validate({ query: rangeSchema }),
+  summaryPlan,
+  asyncHandler(async (req: Request, res: Response) => {
+    const q = req.query as unknown as { from: Date; to: Date };
+    const a = istIsoDay(q.from);
+    const b = istIsoDay(q.to);
+    sendFile(res, await summaryPdf(tenantOf(req), q.from, q.to), a === b ? `Sales summary ${a}` : `Sales summary ${a} to ${b}`, 'pdf');
   }),
 );
 

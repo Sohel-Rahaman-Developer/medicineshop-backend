@@ -9,7 +9,7 @@ const settingsSchema = new Schema(
     },
     tax: {
       pricingMode: { type: String, enum: ['MRP_INCLUSIVE', 'EXCLUSIVE'], default: 'MRP_INCLUSIVE' },
-      defaultGstRate: { type: Number, default: 12 },
+      defaultGstRate: { type: Number, default: 5 },
       enableIgst: { type: Boolean, default: false },
       showHsnOnBill: { type: Boolean, default: true },
       /** D62: the shop's own list; empty = the default list. */
@@ -25,6 +25,8 @@ const settingsSchema = new Schema(
       rxPhoto: { type: Boolean, default: false },
       // D107: how long whoever bills may add or fix the doctor afterwards; the owner and managers always may.
       rxEditHours: { type: Number, default: 24, min: 1, max: 168 },
+      // Wholesale: a shop or clinic customer's drug licence, needed on the customer and printed on its bill. Off by default.
+      buyerDl: { type: Boolean, default: false },
       saleReturnWindowDays: { type: Number, default: 7 },
       // Cash in the drawer before the first day close (PLAN §35.3); later the last close's leftover.
       openingFloat: { type: Number, default: 0 },

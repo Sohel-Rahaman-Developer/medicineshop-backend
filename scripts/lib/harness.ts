@@ -1,4 +1,5 @@
 import { mkdirSync, rmSync } from 'node:fs';
+import { sweepTestDbs } from './sweep-test-dbs';
 import { crc32 as zlibCrc32, inflateRawSync } from 'node:zlib';
 import type { Server } from 'node:http';
 
@@ -192,6 +193,8 @@ export async function startHarness(opts: { port?: number; dbPath?: string; welco
   // Suites fire far more calls a minute than a person; smoke-vapt sets low limits of its own to test them.
   process.env.RATE_API_PER_USER_PER_MIN ??= '100000';
   process.env.RATE_FILES_PER_USER_PER_MIN ??= '100000';
+  const swept = sweepTestDbs();
+  if (swept.length) out(`🧹 ${String(swept.length)} old test databases removed from the temp folder\n`);
   out('\n⏳ Starting in-memory MongoDB…\n');
   const { MongoMemoryReplSet } = await import('mongodb-memory-server');
   if (opts.dbPath) {

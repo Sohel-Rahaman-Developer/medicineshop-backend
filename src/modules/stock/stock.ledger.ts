@@ -148,6 +148,22 @@ export async function freshRead<T>(shopId: Types.ObjectId, read: () => Promise<T
   return read();
 }
 
+/** A product's new rack takes its stock along: batches on the old rack or on none move, each with a RACK_MOVE line. */
+export async function followRack(shopId: Types.ObjectId, changes: { productId: Types.ObjectId; from: string; to: string }[], actor: Actor, session: ClientSession, at = new Date()) {
+  const live = changes.filter((c) => c.to && c.to !== c.from);
+  if (!live.length) return 0;
+  const byProduct = new Map(live.map((c) => [String(c.productId), c]));
+  const batches = await BatchModel.find({ shopId, productId: { $in: live.map((c) => c.productId) }, status: { $ne: 'returned' }, quantity: { $gt: 0 } }).select('productId rack').session(session).lean();
+  const moving = batches.flatMap((b) => {
+    const c = byProduct.get(String(b.productId));
+    return c && b.rack !== c.to && (b.rack === c.from || b.rack === '') ? [{ id: b._id, from: b.rack, to: c.to }] : [];
+  });
+  if (!moving.length) return 0;
+  await BatchModel.bulkWrite(moving.map((m) => ({ updateOne: { filter: { shopId, _id: m.id }, update: { $set: { rack: m.to } } } })), { session });
+  await applyMoves(shopId, moving.map((m) => ({ batchId: m.id, qty: 0, meta: { type: 'RACK_MOVE', refType: 'PRODUCT', reason: 'Product rack changed', rackFrom: m.from, rackTo: m.to, actor, at } })), session);
+  return moving.length;
+}
+
 /** Rack codes are free text (PLAN §11); an unknown one joins the rack master so it autocompletes next time. */
 export async function ensureRacks(shopId: Types.ObjectId, racks: { code: string; storageType: string }[], session: ClientSession) {
   const types = new Map<string, StorageType>();

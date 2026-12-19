@@ -77,6 +77,8 @@ const saleSchema = new Schema(
     // PLAN §35.10: a B2B buyer's GSTIN and business name, copied onto the bill (GSTR-1 lists them apart).
     buyerGstin: { type: String },
     buyerName: { type: String },
+    // A shop or clinic buyer's drug licence, when the shop turned it on.
+    buyerDl: { type: String },
     doctorId: { type: Schema.Types.ObjectId, ref: 'Doctor' },
     doctorName: { type: String, default: '' },
     patientName: { type: String, default: '' },

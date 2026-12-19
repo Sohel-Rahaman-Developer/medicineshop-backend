@@ -46,7 +46,7 @@ export async function taxSettings(t: TenantContext) {
   const count = new Map(used.map((u) => [u._id, u.n]));
   return {
     rates: rates.map((r) => ({ ...r, products: count.get(r.rate) ?? 0 })),
-    defaultGstRate: shop?.settings.tax?.defaultGstRate ?? 12,
+    defaultGstRate: shop?.settings.tax?.defaultGstRate ?? 5,
     showHsnOnBill: shop?.settings.tax?.showHsnOnBill ?? true,
   };
 }

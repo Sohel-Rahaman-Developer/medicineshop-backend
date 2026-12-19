@@ -2,8 +2,9 @@ import { Types } from 'mongoose';
 import { afterCursor, page, sortOf } from '../../core/cursor';
 import { AppError } from '../../core/errors';
 import { inr } from '../../utils/money';
-import { addMonths, dayLabel, istDayStart } from '../../utils/date';
+import { addMonths, istDayStart } from '../../utils/date';
 import { emit } from '../notifications/notifications.service';
+import { rewardNotice } from '../notifications/reward';
 import { listCounts, stageFilter, stageOf, type Stage } from '../activity/work.service';
 import { env } from '../../config/env';
 import { audit } from '../audit/audit.model';
@@ -193,7 +194,7 @@ export const REWARD_MONTHS = 2;
 /** A serious problem or a useful idea sent on WhatsApp and accepted: 2 months free, and the owner is thanked in the app. */
 export async function reward(a: AdminActor, id: string, reason: string, ip?: string, now = new Date()) {
   const r = await addTime(a, id, (from) => addMonths(from, REWARD_MONTHS), 'report_reward', reason, (end) => `gave ${String(REWARD_MONTHS)} months free for a report — now valid till ${end.toISOString().slice(0, 10)}`, ip, now);
-  await emit(r.shopId, { key: `REPORT_REWARD:${String(now.getTime())}`, type: 'REPORT_REWARD', priority: 'medium', title: `Thank you! ${String(REWARD_MONTHS)} more months free`, body: `For what you sent us: ${reason}. Your plan now runs till ${dayLabel(r.endDate)}.`, route: '/settings/plan', roles: ['owner'] });
+  await rewardNotice(r.shopId, REWARD_MONTHS, reason, r.endDate, now);
   return r;
 }
 

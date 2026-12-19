@@ -1,4 +1,5 @@
 import writeXlsxFile from 'write-excel-file/node';
+import { getOrderOfSiblings, insertElementMarkupAccordingToOrderOfSiblings, sanitizeAttributeValue } from 'write-excel-file/utility';
 import { Schema, Types, model, type ClientSession } from 'mongoose';
 import { z } from 'zod';
 import { AppError } from '../../core/errors';
@@ -9,6 +10,7 @@ import { istYmd, monthEndIST } from '../../utils/date';
 import { ALL_UNITS, UNITS, UNIT_TYPES, salePack as packOf, toUnits, unitsProblem, type UnitType, type Units, type UnitsInput } from '../../utils/units';
 import { audit, auditMany } from '../audit/audit.model';
 import { CategoryModel, categoryKey } from '../categories/category.model';
+import { RackModel } from '../racks/rack.model';
 import { ShopModel } from '../shops/shop.model';
 import { lotOf } from '../stock/stock.domain';
 import { openingOf, receiveBatches } from '../stock/stock.service';
@@ -84,7 +86,7 @@ interface Plan {
 
 async function plan(t: TenantContext, rows: Row[], session?: ClientSession): Promise<Plan[]> {
   const shop = await ShopModel.findById(t.shopId).select('settings.tax.defaultGstRate').lean();
-  const defaultGst = shop?.settings.tax?.defaultGstRate ?? 12;
+  const defaultGst = shop?.settings.tax?.defaultGstRate ?? 5;
   const rates = (await ratesOf(t, session)).map((r) => r.rate);
   const cats = await CategoryModel.find({ shopId: t.shopId }).select('name key').lean();
   const catByKey = new Map(cats.map((c) => [c.key, c]));
@@ -322,20 +324,20 @@ const ahead = (months: number) => ({ months });
 // One sample per kind of thing a pharmacy sells (D59). GST: copy the rate from the supplier's invoice. Expiry is months
 // from today, so the sample never goes stale.
 const SAMPLE: (string | number | { months: number })[][] = [
-  ['Dolo 650 Tablet', 'Micro Labs', 'Paracetamol', '650 mg', 'Tablet', 'OTC', 12, '30049099', '8901234567890', 'STRIP', 'TABLET', 15, 'BOX', 10, 'Normal', 'Yes', 'DL2409', ahead(10), 30, 33.5, 23.4, '', 33, 32, 'A-2-1'],
-  ['Dolo 650 Tablet', 'Micro Labs', 'Paracetamol', '650 mg', 'Tablet', 'OTC', 12, '30049099', '8901234567890', 'STRIP', 'TABLET', 15, 'BOX', 10, 'Normal', 'Yes', 'DL2501', ahead(17), 20, 34, '', 26.88, '', '', 'A-2-1'],
-  ['Mox 500 Capsule', 'Sun Pharma', 'Amoxicillin', '500 mg', 'Capsule', 'H', 12, '30041010', '', 'STRIP', 'CAPSULE', 10, 'BOX', 10, 'Normal', 'Yes', 'MX1123', ahead(13), 15, 72.5, 51, '', '', '', 'A-3-1'],
-  ['Alprax 0.25 Tablet', 'Torrent', 'Alprazolam', '0.25 mg', 'Tablet', 'H1', 12, '30049099', '', 'STRIP', 'TABLET', 15, 'BOX', 10, 'Normal', 'Yes', 'AL0425', ahead(8), 10, 45, 28, '', '', '', 'B-1-1'],
-  ['Benadryl Syrup 100 ml', 'J&J', 'Diphenhydramine', '', 'Syrup', 'OTC', 12, '30049099', '', 'BOTTLE', 'BOTTLE', 1, 'BOX', 24, 'Normal', 'Yes', 'BD8812', ahead(4), 9, 143, 101, '', '', '', 'C-2-1'],
+  ['Dolo 650 Tablet', 'Micro Labs', 'Paracetamol', '650 mg', 'Tablet', 'OTC', 5, '30049099', '8901234567890', 'STRIP', 'TABLET', 15, 'BOX', 10, 'Normal', 'Yes', 'DL2409', ahead(10), 30, 33.5, 23.4, '', 33, 32, 'A-2-1'],
+  ['Dolo 650 Tablet', 'Micro Labs', 'Paracetamol', '650 mg', 'Tablet', 'OTC', 5, '30049099', '8901234567890', 'STRIP', 'TABLET', 15, 'BOX', 10, 'Normal', 'Yes', 'DL2501', ahead(17), 20, 34, '', 25.2, '', '', 'A-2-1'],
+  ['Mox 500 Capsule', 'Sun Pharma', 'Amoxicillin', '500 mg', 'Capsule', 'H', 5, '30041010', '', 'STRIP', 'CAPSULE', 10, 'BOX', 10, 'Normal', 'Yes', 'MX1123', ahead(13), 15, 72.5, 51, '', '', '', 'A-3-1'],
+  ['Alprax 0.25 Tablet', 'Torrent', 'Alprazolam', '0.25 mg', 'Tablet', 'H1', 5, '30049099', '', 'STRIP', 'TABLET', 15, 'BOX', 10, 'Normal', 'Yes', 'AL0425', ahead(8), 10, 45, 28, '', '', '', 'B-1-1'],
+  ['Benadryl Syrup 100 ml', 'J&J', 'Diphenhydramine', '', 'Syrup', 'OTC', 5, '30049099', '', 'BOTTLE', 'BOTTLE', 1, 'BOX', 24, 'Normal', 'Yes', 'BD8812', ahead(4), 9, 143, 101, '', '', '', 'C-2-1'],
   ['Huminsulin R 40IU Vial', 'Lilly', 'Human insulin', '40 IU/ml', 'Injection', 'H', 5, '30043110', '', 'VIAL', 'VIAL', 1, 'BOX', 10, 'Cold', 'Yes', 'HR2206', ahead(7), 4, 158, 120, '', '', '', 'FRIDGE-1'],
-  ['Betadine Ointment 20 g', 'Win-Medicare', 'Povidone iodine', '5%', 'Ointment', 'OTC', 12, '30049099', '', 'TUBE', 'TUBE', 1, 'BOX', 12, 'Normal', 'Yes', 'BT3301', ahead(11), 6, 125, 88, '', '', '', 'D-1-2'],
-  ['Moxiflox Eye Drops 5 ml', 'Cipla', 'Moxifloxacin', '0.5%', 'Drops', 'H', 12, '30049099', '', 'BOTTLE', 'BOTTLE', 1, 'BOX', 20, 'Normal', 'Yes', 'MF7710', ahead(2), 5, 96, 66, '', '', '', 'D-2-1'],
+  ['Betadine Ointment 20 g', 'Win-Medicare', 'Povidone iodine', '5%', 'Ointment', 'OTC', 5, '30049099', '', 'TUBE', 'TUBE', 1, 'BOX', 12, 'Normal', 'Yes', 'BT3301', ahead(11), 6, 125, 88, '', '', '', 'D-1-2'],
+  ['Moxiflox Eye Drops 5 ml', 'Cipla', 'Moxifloxacin', '0.5%', 'Drops', 'H', 5, '30049099', '', 'BOTTLE', 'BOTTLE', 1, 'BOX', 20, 'Normal', 'Yes', 'MF7710', ahead(2), 5, 96, 66, '', '', '', 'D-2-1'],
   ['Cadbury Dairy Milk Silk 60 g', 'Mondelez', '', '', 'Chocolate & snacks', 'NON_DRUG', 5, '1806', '', 'BAR', 'BAR', 1, 'BOX', 24, 'Normal', 'Yes', '', ahead(6), 12, 80, 68, '', '', '', 'COUNTER'],
   ['Coca-Cola 300 ml Can', 'Coca-Cola', '', '', 'Drinks', 'NON_DRUG', 40, '2202', '', 'CAN', 'CAN', 1, 'CASE', 24, 'Normal', 'Yes', '', ahead(3), 24, 40, 30, '', '', '', 'FRIDGE-2'],
   ["Johnson's Baby Lotion 100 ml", 'J&J', '', '', 'Baby care', 'NON_DRUG', 18, '3304', '', 'BOTTLE', 'BOTTLE', 1, 'BOX', 12, 'Normal', 'Yes', 'JB5501', ahead(12), 6, 185, 140, '', '', '', 'E-1-1'],
-  ['Omron BP Monitor HEM-7120', 'Omron', '', '', 'Device', 'NON_DRUG', 18, '9018', '', 'PIECE', 'PIECE', 1, 'BOX', 10, 'Normal', 'No', '', '', 2, 2450, 1800, '', 2350, 2200, 'E-2-1'],
-  ['Surgical Gloves (pair)', 'Kanam', '', '', 'Surgical', 'NON_DRUG', 12, '4015', '', 'PAIR', 'PAIR', 1, 'BOX', 50, 'Normal', 'Yes', 'KG1201', ahead(21), 50, 15, 9, '', '', '', 'E-3-1'],
-  ['Pan 40 Tablet', 'Alkem', 'Pantoprazole', '40 mg', 'Tablet', 'H', 12, '30049099', '', 'STRIP', 'TABLET', 15, 'BOX', 10, 'Normal', 'Yes', '', '', '', '', '', '', '', '', 'A-1-3'],
+  ['Omron BP Monitor HEM-7120', 'Omron', '', '', 'Device', 'NON_DRUG', 5, '9018', '', 'PIECE', 'PIECE', 1, 'BOX', 10, 'Normal', 'No', '', '', 2, 2450, 1800, '', 2350, 2200, 'E-2-1'],
+  ['Surgical Gloves (pair)', 'Kanam', '', '', 'Surgical', 'NON_DRUG', 5, '4015', '', 'PAIR', 'PAIR', 1, 'BOX', 50, 'Normal', 'Yes', 'KG1201', ahead(21), 50, 15, 9, '', '', '', 'E-3-1'],
+  ['Pan 40 Tablet', 'Alkem', 'Pantoprazole', '40 mg', 'Tablet', 'H', 5, '30049099', '', 'STRIP', 'TABLET', 15, 'BOX', 10, 'Normal', 'Yes', '', '', '', '', '', '', '', '', 'A-1-3'],
 ];
 
 /** The sample rows with expiry as MM/YY, counted from `now`. */
@@ -349,25 +351,27 @@ export function templateRows(now = new Date()): (string | number)[][] {
 
 const HOW_TO: [column: string, needed: string, what: string][] = [
   ['Your products (first sheet)', '—', 'Write your products here, one row each (a second batch of the same product = another row), then import this file. Only the first sheet is imported; Sample only shows how.'],
+  ['Header colours', '—', 'Green = must fill. Blue = fill for stock, and for a new product how it is packed (STRIP of 15 TABLET). Grey = leave blank if you don’t have it.'],
+  ['Dropdowns', '—', 'Category, Schedule, GST %, units, Storage, Has expiry and Rack have a list (the arrow in the cell), taken from your shop when you download this file. Added a category, GST rate or rack? Download the file again.'],
   ['Product name', 'Yes', 'As on the pack. The same name twice = another batch of the same product (see Dolo 650 rows).'],
   ['Company', 'No', 'Manufacturer.'],
   ['Salt / composition · Strength', 'No', 'Helps search by salt and shows similar medicines.'],
-  ['Category', 'No', 'One of your categories: Tablet, Capsule, Syrup, Injection, Ointment, Drops, Powder, Surgical, FMCG, Ayurvedic, Device, Chocolate & snacks, Drinks, Baby care, Personal care, Nutrition.'],
-  ['Schedule', 'No', 'OTC (no prescription) · H (prescription) · H1 (doctor + patient on the bill) · X (narcotic) · NON_DRUG (not a medicine). Blank = OTC.'],
-  ['GST %', 'No', 'One of your rates in Settings → Tax — copy it from the supplier’s invoice; you decide the right rate. Blank = the shop’s default.'],
+  ['Category', 'No', 'Pick one of your categories from the list. Blank = from the base unit (TABLET → Tablet), else FMCG.'],
+  ['Schedule', 'No', 'Pick from the list: OTC (no prescription) · H (prescription) · H1 (doctor + patient on the bill) · X (narcotic) · NON_DRUG (not a medicine). Blank = OTC.'],
+  ['GST %', 'No', 'Pick one of your rates (Settings → Tax). Copy it from the supplier’s invoice — you decide the right rate; most medicines are 5% since 22 Sep 2025. Blank = the shop’s default.'],
   ['HSN · Barcode', 'No', 'HSN 4–8 digits from the invoice. Barcode from the pack (4–32 letters or digits).'],
-  ['Sale unit · Base unit · Units per sale unit', 'For new products', 'How you sell and how stock is counted: STRIP of 15 TABLET → STRIP, TABLET, 15. A bottle, bar or can → the same unit twice and 1.'],
-  ['Purchase unit · Sale units per purchase unit', 'No', 'How the supplier sells it: BOX of 10 STRIP → BOX, 10. Blank = same as the sale unit.'],
-  ['Storage', 'No', 'Normal · Cold (fridge 2–8°C, insulin) · Controlled (locked, Schedule X). Blank = Normal.'],
-  ['Has expiry (Yes/No)', 'No', 'No for things that never expire (BP monitor, thermometer): expiry is not asked. Blank = Yes.'],
+  ['Sale unit · Base unit · Units per sale unit', 'For new products', 'Pick the units from the list. How you sell and how stock is counted: STRIP of 15 TABLET → STRIP, TABLET, 15. A bottle, bar or can → the same unit twice and 1.'],
+  ['Purchase unit · Sale units per purchase unit', 'No', 'How the supplier sells it: BOX of 10 STRIP → BOX, 10. Blank = same as the sale unit. PACK and PACKET mean the same; the list shows PACK.'],
+  ['Storage', 'No', 'Pick from the list: Normal · Cold (fridge 2–8°C, insulin) · Controlled (locked, Schedule X). Blank = Normal.'],
+  ['Has expiry (Yes/No)', 'No', 'Pick Yes or No. No for things that never expire (BP monitor, thermometer): expiry is not asked. Blank = Yes.'],
   ['Batch number', 'Medicines', 'Printed on the strip or box. A non-medicine may leave it blank — it gets today’s lot number (LOT-YYMMDD).'],
   ['Expiry (MM/YY)', 'If it expires', 'Month and year on the pack, like 08/27. It runs to the end of that month.'],
   ['Quantity (sale units)', 'With stock', 'How many sale units are on the shelf now: 30 = 30 strips.'],
   ['MRP · Purchase rate (per sale unit)', 'With stock', 'MRP printed on the pack (GST included) and what you paid per sale unit before GST, like 33.50 and 23.40.'],
-  ['Purchase rate with GST (per sale unit)', 'No', 'Only if your bill shows the rate with GST: fill this instead of Purchase rate and MedBox24 takes the GST out (26.21 at 12% → 23.40). Fill one of the two, not both.'],
+  ['Purchase rate with GST (per sale unit)', 'No', 'Only if your bill shows the rate with GST: fill this instead of Purchase rate and MedBox24 takes the GST out (24.57 at 5% → 23.40). Fill one of the two, not both.'],
   ['Sell price (per sale unit)', 'No', 'Your selling price when it is under the MRP — it changes for the whole product (old stock too) and never goes above a batch’s MRP. Blank = keep it (a new product sells at MRP). Only a product you have + its sell price, stock columns blank = just the new price.'],
   ['Lowest price (per sale unit)', 'No', 'A price floor for the seller — billing only flags a sale under it, never blocks.'],
-  ['Rack', 'No', 'Where it sits, like A-2-1.'],
+  ['Rack', 'No', 'Pick one of your racks, or type a new one like A-2-1.'],
   ['Stock columns all blank', '—', 'Adds the product only (see Pan 40). Add its stock later from the product screen or a purchase entry.'],
 ];
 
@@ -375,17 +379,70 @@ const HOW_TO: [column: string, needed: string, what: string][] = [
 const AS_TEXT = new Set(['Strength', 'HSN', 'Barcode', 'Batch number', 'Expiry (MM/YY)', 'Rack']);
 const BLANK_ROWS = 1000;
 
+const MUST_FILL = new Set(['Product name']);
+const WITH_STOCK = new Set(['Sale unit', 'Base unit', 'Units per sale unit', 'Batch number', 'Expiry (MM/YY)', 'Quantity (sale units)', 'MRP (per sale unit)', 'Purchase rate (per sale unit)']);
+const headColour = (label: string) => (MUST_FILL.has(label) ? '#8FD3A8' : WITH_STOCK.has(label) ? '#BFDBF7' : '#E7E7E7');
+const FILL_SHEET = 'Your products';
+const LISTS_SHEET = 'Lists';
+
+type XlsxFeature = NonNullable<NonNullable<Parameters<typeof writeXlsxFile>[1]>['features']>[number];
+interface DropList { title: string; columns: string[]; values: (string | number)[]; strict: boolean; error: string }
+
+const letterOf = (label: string) => String.fromCharCode(65 + TEMPLATE_COLUMNS.findIndex(([l]) => l === label));
+
+/** A dropdown on every fill row, its values in the hidden Lists sheet; a strict one refuses anything else typed in. */
+function dropdowns(lists: DropList[]): XlsxFeature {
+  const last = String(BLANK_ROWS + 1);
+  const rules = lists.flatMap((l, i) => {
+    if (!l.values.length) return [];
+    const at = String.fromCharCode(65 + i);
+    const errorAttrs = l.strict ? `showErrorMessage="1" errorTitle="Pick from the list" error="${sanitizeAttributeValue(l.error)}"` : 'showErrorMessage="0"';
+    return l.columns.map((label) => {
+      const c = letterOf(label);
+      return `<dataValidation type="list" allowBlank="1" ${errorAttrs} sqref="${c}2:${c}${last}"><formula1>${LISTS_SHEET}!$${at}$2:$${at}$${String(l.values.length + 1)}</formula1></dataValidation>`;
+    });
+  });
+  const xml = `<dataValidations count="${String(rules.length)}">${rules.join('')}</dataValidations>`;
+  return {
+    files: {
+      transform: {
+        'xl/workbook.xml': { transformElementAttributes: (tag, attrs) => (tag === 'sheet' && attrs.name === LISTS_SHEET ? { ...attrs, state: 'hidden' } : attrs) },
+        'xl/worksheets/sheet{id}.xml': {
+          transform: (content, options) => (options.sheet === FILL_SHEET && rules.length ? insertElementMarkupAccordingToOrderOfSiblings(content, xml, getOrderOfSiblings('xl/worksheets/sheet{id}.xml', 'worksheet') ?? [], 'worksheet') : content),
+        },
+      },
+    },
+  };
+}
+
 /** The import template: an empty first sheet to fill, a filled sample for every kind of product, and how to fill each column. */
-export async function importTemplate(now = new Date()): Promise<Buffer> {
-  const head = TEMPLATE_COLUMNS.map(([value]) => ({ value, fontWeight: 'bold' as const, backgroundColor: '#D9F2EF' }));
+export async function importTemplate(t: TenantContext, now = new Date()): Promise<Buffer> {
+  const [cats, rates, racks] = await Promise.all([
+    CategoryModel.find({ shopId: t.shopId }).select('name').sort({ name: 1 }).lean(),
+    ratesOf(t),
+    RackModel.find({ shopId: t.shopId, isActive: true }).select('code').sort({ code: 1 }).lean(),
+  ]);
+  const lists: DropList[] = [
+    { title: 'Category', columns: ['Category'], values: cats.map((c) => c.name), strict: true, error: 'Pick one of your categories. Need another? Ask in Settings → Inventory.' },
+    { title: 'Schedule', columns: ['Schedule'], values: [...SCHEDULE_TYPES], strict: true, error: 'Pick OTC, H, H1, X or NON_DRUG.' },
+    { title: 'GST %', columns: ['GST %'], values: rates.map((r) => r.rate), strict: true, error: 'Pick one of your GST rates. Add a rate in Settings → Tax.' },
+    { title: 'Unit', columns: ['Sale unit', 'Base unit', 'Purchase unit'], values: ALL_UNITS.filter((u) => u !== 'PACKET'), strict: true, error: 'Pick a unit from the list.' },
+    { title: 'Storage', columns: ['Storage'], values: ['Normal', 'Cold', 'Controlled'], strict: true, error: 'Pick Normal, Cold or Controlled.' },
+    { title: 'Has expiry', columns: ['Has expiry (Yes/No)'], values: ['Yes', 'No'], strict: true, error: 'Pick Yes or No.' },
+    // Not strict: a new rack is fine, the import creates the code as typed.
+    { title: 'Rack', columns: ['Rack'], values: racks.map((r) => r.code), strict: false, error: '' },
+  ];
+  const listRows = Array.from({ length: Math.max(...lists.map((l) => l.values.length)) }, (_, r) => lists.map((l) => { const v = l.values[r]; return v === undefined ? null : { value: v }; }));
+  const head = TEMPLATE_COLUMNS.map(([value]) => ({ value, fontWeight: 'bold' as const, backgroundColor: headColour(value) }));
   const text = (value: string | number) => ({ value: String(value), type: String, format: '@' });
   const columns = TEMPLATE_COLUMNS.map(([, width]) => ({ width }));
   const blank = TEMPLATE_COLUMNS.map(([label]) => (AS_TEXT.has(label) ? text('') : null));
   const sample = templateRows(now).map((r) => r.map((v, i) => (AS_TEXT.has(TEMPLATE_COLUMNS[i]?.[0] ?? '') ? text(v) : { value: v })));
   const bold = (value: string) => ({ value, fontWeight: 'bold' as const });
   return writeXlsxFile([
-    { sheet: 'Your products', data: [head, ...Array.from({ length: BLANK_ROWS }, () => blank)], columns, stickyRowsCount: 1 },
+    { sheet: FILL_SHEET, data: [head, ...Array.from({ length: BLANK_ROWS }, () => blank)], columns, stickyRowsCount: 1 },
     { sheet: 'Sample', data: [head, ...sample], columns, stickyRowsCount: 1 },
     { sheet: 'How to fill', data: [[bold('Column'), bold('Needed?'), bold('What to write')], ...HOW_TO.map((r) => r.map((value) => ({ value })))], columns: [{ width: 34 }, { width: 16 }, { width: 110 }] },
-  ]).toBuffer();
+    { sheet: LISTS_SHEET, data: [lists.map((l) => bold(l.title)), ...listRows] },
+  ], { features: [dropdowns(lists)] }).toBuffer();
 }

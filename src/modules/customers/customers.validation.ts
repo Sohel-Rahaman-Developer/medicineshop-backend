@@ -20,6 +20,7 @@ const fields = {
     .default('')
     .refine((v) => v === '' || GSTIN_RE.test(v), 'GSTIN looks wrong — 15 characters, like 19ABCDE1234F1Z5'),
   businessName: text('Business name', 120).default(''),
+  drugLicense: text('Drug licence no.', 60).toUpperCase().default(''),
   whatsappOptIn: z.boolean().default(false),
   smsOptIn: z.boolean().default(false),
   emailOptIn: z.boolean().default(false),

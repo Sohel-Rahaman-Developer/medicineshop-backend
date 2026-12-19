@@ -9,6 +9,7 @@ import { LoyaltyModel } from '../loyalty/loyalty.model';
 import { ProductModel } from '../products/product.model';
 import { PurchaseModel, PurchaseReturnModel } from '../purchases/purchase.model';
 import { SaleReturnModel } from '../sales/sale-return.model';
+import { OldSaleModel } from '../oldsales/old-sale.model';
 import { SaleModel } from '../sales/sale.model';
 import { BatchModel } from '../stock/batch.model';
 import { MovementModel } from '../stock/movement.model';
@@ -25,12 +26,13 @@ export type Tab = 'sales' | 'stock' | 'customers' | 'suppliers';
 async function salesTab(t: TenantContext, userId: string, from: Date, to: Date) {
   const end = new Date(to.getTime() + DAY);
   const match = { shopId: t.shopId, billDate: { $gte: from, $lt: end }, ...live };
-  const [base, byDow, heat, topProfit, staff] = await Promise.all([
+  const [base, byDow, heat, topProfit, staff, old] = await Promise.all([
     charts(t, userId, from, to),
     SaleModel.aggregate<{ _id: number; value: number; days: string[] }>([{ $match: match }, { $group: { _id: { $dayOfWeek: { date: '$billDate', timezone: TZ } }, value: { $sum: '$grandTotal' }, days: { $addToSet: { $dateToString: { format: '%Y-%m-%d', date: '$billDate', timezone: TZ } } } } }]),
     SaleModel.aggregate<{ _id: { d: number; h: number }; n: number }>([{ $match: match }, { $group: { _id: { d: { $dayOfWeek: { date: '$billDate', timezone: TZ } }, h: { $hour: { date: '$billDate', timezone: TZ } } }, n: { $sum: 1 } } }]),
     SaleModel.aggregate<{ _id: Types.ObjectId; name: string; profit: number }>([{ $match: match }, { $unwind: '$lines' }, { $group: { _id: '$lines.productId', name: { $first: '$lines.productName' }, profit: { $sum: { $subtract: ['$lines.taxableAmount', '$lines.lineCost'] } } } }, { $sort: { profit: -1 } }, { $limit: 10 }]),
     SaleModel.aggregate<{ _id: Types.ObjectId; name: string; value: number; bills: number }>([{ $match: match }, { $group: { _id: '$createdBy', name: { $first: '$createdByName' }, value: { $sum: '$grandTotal' }, bills: { $sum: 1 } } }, { $sort: { value: -1 } }]),
+    OldSaleModel.aggregate<{ _id: string; value: number }>([{ $match: { shopId: t.shopId, billDate: { $gte: from, $lt: end } } }, { $group: { _id: { $dateToString: { format: '%Y-%m-%d', date: '$billDate', timezone: TZ } }, value: { $sum: '$total' } } }]),
   ]);
   // Mongo's $dayOfWeek is 1 = Sunday.
   const weekday = WEEK.map((d) => {
@@ -42,7 +44,9 @@ async function salesTab(t: TenantContext, userId: string, from: Date, to: Date) 
   const lo = Math.min(8, ...seen);
   const hours = Array.from({ length: Math.max(22, ...seen) - lo + 1 }, (_, i) => i + lo);
   const heatmap = WEEK.map((d) => ({ name: DOW[d] ?? '', data: hours.map((h) => ({ x: `${String(h % 12 || 12)}${h < 12 ? 'a' : 'p'}`, y: heat.find((r) => r._id.d === d + 1 && r._id.h === h)?.n ?? 0 })) })).reverse();
-  return { ...base, weekday, heatmap, topProfit: topProfit.map((p) => ({ name: p.name, value: p.profit })), staff: staff.map((s) => ({ name: s.name, value: s.value, bills: s.bills })) };
+  // Old software's sales sit beside the day's own, never inside its profit.
+  const trend = base.trend.map((d) => ({ ...d, imported: old.find((o) => o._id === d.day)?.value ?? 0 }));
+  return { ...base, trend, weekday, heatmap, topProfit: topProfit.map((p) => ({ name: p.name, value: p.profit })), staff: staff.map((s) => ({ name: s.name, value: s.value, bills: s.bills })) };
 }
 
 /** Stock at cost at the end of each day: today's value, walked back through every later movement at its own cost. */

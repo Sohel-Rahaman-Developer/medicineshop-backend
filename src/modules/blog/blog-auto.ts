@@ -351,7 +351,7 @@ export async function writeToday(by: string, now = new Date()) {
     return await done({ ...facts, status: 'done', why: '', slug, title: en?.title ?? '', postId: en?._id ?? null, publishAt });
   } catch (err) {
     logger.error({ err }, 'Daily blog post failed');
-    await signal('job_fail', now);
+    await signal('job_fail', now, 'Daily blog post');
     return await done({ status: 'failed', why: 'Something broke while writing — see the server log' });
   }
 }

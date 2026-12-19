@@ -11,6 +11,7 @@ import { nextNumber } from '../counters/counter.model';
 import * as loyalty from '../loyalty/loyalty.service';
 import { SaleReturnModel } from '../sales/sale-return.model';
 import { SaleModel } from '../sales/sale.model';
+import { ShopModel } from '../shops/shop.model';
 import type { Actor } from '../user/actor';
 import { can } from '../rbac/permissions';
 import { CustomerModel, CustomerPaymentModel, DoctorModel, OldUdhaarModel } from './customer.model';
@@ -39,6 +40,7 @@ export function shape(c: CustomerLean) {
     address: c.address,
     gstin: c.gstin,
     businessName: c.businessName,
+    drugLicense: c.drugLicense,
     whatsappOptIn: c.whatsappOptIn,
     smsOptIn: c.smsOptIn,
     emailOptIn: c.emailOptIn,
@@ -89,12 +91,21 @@ export async function summary(t: TenantContext) {
   return { customers: r?.customers ?? 0, owing: r?.owing ?? 0, udhaar: r?.udhaar ?? 0, overLimit: r?.over ?? 0 };
 }
 
+/** With the buyer's DL turned on, a shop or clinic customer (GSTIN or business name) needs its drug licence. */
+async function needDl(t: TenantContext, c: { gstin: string; businessName: string; drugLicense: string }) {
+  if (c.drugLicense || (!c.gstin && !c.businessName)) return;
+  const shop = await ShopModel.findOne({ _id: t.shopId }).select('settings.billing.buyerDl').lean();
+  const msg = 'Add the drug licence number of this shop or clinic';
+  if (shop?.settings.billing?.buyerDl) throw AppError.validation(msg, [{ field: 'body.drugLicense', message: msg }]);
+}
+
 const isDuplicate = (err: unknown) => (err as { code?: number }).code === 11000;
 
 /** A phone is one customer per shop: the same number again is a 409 that names the one already there. */
 export async function create(t: TenantContext, actor: Actor, input: CustomerInput, ip?: string) {
   const same = await CustomerModel.findOne({ shopId: t.shopId, phone: input.phone }).select('name').lean();
   if (same) throw AppError.conflict(`${input.phone} is already ${same.name}`, { reason: 'PHONE_TAKEN', id: String(same._id), name: same.name });
+  await needDl(t, input);
   try {
     const id = await inTransaction(async (session) => {
       const [c] = await CustomerModel.create([{ ...input, dob: input.dob ?? null, shopId: t.shopId, nameLower: input.name.toLowerCase(), createdBy: oid(actor.id), createdByName: actor.name }], { session });
@@ -117,6 +128,7 @@ export async function get(t: TenantContext, id: string) {
 export async function update(t: TenantContext, actor: Actor, id: string, input: UpdateCustomerInput, ip?: string) {
   const c = await load(t, id);
   if (input.phone !== c.phone && (await CustomerModel.exists({ shopId: t.shopId, phone: input.phone }))) throw AppError.validation('Another customer has this phone', [{ field: 'body.phone', message: 'Another customer has this phone' }]);
+  await needDl(t, input);
   const { version, ...data } = input;
   const out = await CustomerModel.findOneAndUpdate({ shopId: t.shopId, _id: c._id, version }, { $set: { ...data, dob: data.dob ?? null, nameLower: data.name.toLowerCase() }, $inc: { version: 1 } }, { returnDocument: 'after' }).lean();
   if (!out) throw AppError.conflict('Someone changed this customer meanwhile — reload and try again');

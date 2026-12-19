@@ -385,8 +385,18 @@ async function main() {
   const book = unzip(tpl.body);
   const workbook = book.get('xl/workbook.xml')?.toString('utf8') ?? '';
   const names = [...workbook.matchAll(/<sheet [^>]*name="([^"]+)"/g)].map((m) => m[1]).join(' | ');
-  check('template sheets: Your products (to fill, imported) | Sample | How to fill', names === 'Your products | Sample | How to fill', names);
+  check('template sheets: Your products (to fill, imported) | Sample | How to fill | Lists (hidden)', names === 'Your products | Sample | How to fill | Lists' && /<sheet [^>]*name="Lists"[^>]*state="hidden"/.test(workbook) && !/<sheet [^>]*name="(Your products|Sample|How to fill)"[^>]*state=/.test(workbook), names);
   const blankSheet = book.get('xl/worksheets/sheet1.xml')?.toString('utf8') ?? '';
+  const catCount = await CategoryModel.countDocuments({ shopId: shop1 });
+  const shopRacks = data<{ code: string }[]>(await owner.get('/racks'));
+  const rule = (col: string, list: string, n: number, strict: boolean) =>
+    blankSheet.includes(`showErrorMessage="${strict ? '1' : '0'}"`) && blankSheet.includes(`sqref="${col}2:${col}1001"><formula1>Lists!$${list}$2:$${list}$${String(n + 1)}</formula1>`) && new RegExp(`showErrorMessage="${strict ? '1' : '0'}"[^<]*sqref="${col}2:`).test(blankSheet);
+  check(`dropdowns on all 1,000 fill rows: the shop's ${String(catCount)} categories, 5 schedules, 6 GST rates, 21 units (no PACKET) on sale/base/purchase, 3 storages, Yes/No — strict`, catCount > 0 && rule('E', 'A', catCount, true) && rule('F', 'B', 5, true) && rule('G', 'C', 6, true) && ['J', 'K', 'M'].every((c) => rule(c, 'D', 21, true)) && rule('O', 'E', 3, true) && rule('P', 'F', 2, true), blankSheet.slice(blankSheet.indexOf('<dataValidations'), blankSheet.indexOf('</dataValidations>')));
+  check(`…rack: the shop's ${String(shopRacks.length)} racks, open (a new rack can be typed)`, shopRacks.length > 0 && rule('Y', 'G', shopRacks.length, false) && blankSheet.includes('<dataValidations count="9">'));
+  const listsSheet = book.get('xl/worksheets/sheet4.xml')?.toString('utf8') ?? '';
+  check('…the Lists sheet holds them: one header + the longest list; Sample has no dropdowns', (listsSheet.match(/<row /g) ?? []).length === Math.max(catCount, 21, shopRacks.length) + 1 && !(book.get('xl/worksheets/sheet2.xml')?.toString('utf8') ?? '').includes('dataValidation'));
+  const styles0 = book.get('xl/styles.xml')?.toString('utf8') ?? '';
+  check('…headers coloured: green must fill, blue stock + pack, grey optional', ['8FD3A8', 'BFDBF7', 'E7E7E7'].every((c) => styles0.includes(c)));
   const styles = book.get('xl/styles.xml')?.toString('utf8') ?? '';
   check('Your products: only the header is filled, 1,000 rows ready with the header frozen', (blankSheet.match(/<row /g) ?? []).length === 1001 && blankSheet.split('<row ').slice(2).every((r) => !/<v>|<is>/.test(r)) && blankSheet.includes('<pane '));
   check('…batch, expiry, barcode, HSN, rack stay text (Excel can’t turn 08/27 into a date)', /formatCode="@"/.test(styles) && /<c r="R500" s="\d+"\/>/.test(blankSheet) && /<c r="I500" s="\d+"\/>/.test(blankSheet));
@@ -396,6 +406,9 @@ async function main() {
   check(`every sample row has the template's ${String(KEYS.length)} columns`, templateRows().every((r) => r.length === KEYS.length), templateRows().map((r) => r.length).join());
   const fresh = await h.signIn('sample@stock1.test');
   fresh.shopId = data<{ id: string }>(await fresh.post('/shops', shopBody('Sample Check Pharmacy'))).id;
+  const freshSheet = unzip((await fresh.get('/products/import/template')).body).get('xl/worksheets/sheet1.xml')?.toString('utf8') ?? '';
+  check('a new shop with no racks: 8 dropdowns, none on Rack', freshSheet.includes('<dataValidations count="8">') && !freshSheet.includes('sqref="Y2:'));
+  check('a new shop’s default GST is 5% (most medicines since 22 Sep 2025)', data<{ defaultGstRate: number }>(await fresh.get('/tax')).defaultGstRate === 5);
   const sd = await fresh.post('/products/import', { clientRequestId: randomUUID(), dryRun: true, rows: sampleRows });
   const sdr = data<{ rows: { errors: string[]; warnings: string[] }[]; summary: { errors: number; newProducts: number } }>(sd);
   check(`the Sample sheet imports into a new shop: ${String(sampleRows.length)} rows, 0 errors, 0 warnings, 13 products`, sd.status === 200 && sdr.summary.errors === 0 && sdr.rows.every((r) => !r.warnings.length) && sdr.summary.newProducts === 13, JSON.stringify(sdr.rows.map((r) => [...r.errors, ...r.warnings]).filter((x) => x.length)));
@@ -490,11 +503,23 @@ async function main() {
   check('…and the server refuses to change it → 422 on batches.0', lockedSave.status === 422 && JSON.stringify(lockedSave.json.error?.details).includes('body.batches.0'), code(lockedSave));
   const fix = await owner.put('/products/grid', { products: [{ id: mp?.id, version: mp?.version, name: 'Multi Batch Pill 500', sellPrice: 7000, defaultRack: 'g-1' }], batches: [{ id: az2?.id, batchNumber: 'az3', expiry: '2028-07', quantity: 36, mrp: 8100, purchaseRate: 3300 }] });
   const az3 = await BatchModel.findOne({ shopId: shop1, _id: az2?.id }).lean();
-  const az3Move = await MovementModel.find({ shopId: shop1, batchId: az2?.id }).lean();
+  const az3Move = await MovementModel.find({ shopId: shop1, batchId: az2?.id, type: { $ne: 'RACK_MOVE' } }).lean();
   const renamed = await ProductModel.findOne({ shopId: shop1, _id: mp?.id }).lean();
   check('fix saved: batch AZ3, 12 strips, MRP ₹81, cost 1100/tablet; the opening move says 36 too', fix.status === 200 && az3?.batchNumber === 'AZ3' && az3.quantity === 36 && az3.initialQuantity === 36 && az3.mrp === 8100 && az3.costPerBaseUnit === 1100 && az3Move.length === 1 && az3Move[0]?.quantity === 36 && az3Move[0].balanceAfter === 36, JSON.stringify([code(fix), az3, az3Move]));
   check('product renamed, sell price ₹70, rack G-1 made', renamed?.name === 'Multi Batch Pill 500' && renamed.nameLower === 'multi batch pill 500' && renamed.sellPrice === 7000 && renamed.defaultRack === 'G-1' && renamed.stock.onHand === 27 + 36 + 6, JSON.stringify(renamed?.stock));
   check('the same old version again → 422, nothing changed', (await owner.put('/products/grid', { products: [{ id: mp?.id, version: mp?.version, company: 'Other' }], batches: [] })).status === 422 && (await ProductModel.findOne({ shopId: shop1, _id: mp?.id }).lean())?.company === 'Generic');
+  const shelf = await BatchModel.find({ shopId: shop1, productId: mp?.id }).sort({ batchNumber: 1 }).lean();
+  const rackMoves = await MovementModel.find({ shopId: shop1, productId: mp?.id, type: 'RACK_MOVE' }).lean();
+  check('the new rack takes the stock along: batches on no rack → G-1, the one on B-9 stays; one rack move each', data<{ moved: number }>(fix).moved === 2 && shelf.map((b) => `${b.batchNumber}:${b.rack}`).join() === '25443288:B-9,25443288-A:G-1,AZ3:G-1' && rackMoves.length === 2 && rackMoves.every((m) => m.quantity === 0 && m.rackFrom === '' && m.rackTo === 'G-1' && m.refType === 'PRODUCT') && rackMoves.find((m) => String(m.batchId) === az2?.id)?.balanceAfter === 36, JSON.stringify([shelf.map((b) => [b.batchNumber, b.rack]), rackMoves]));
+  const afterMove = data<{ products: GridProduct[] }>(await owner.get('/products/grid?q=multi%20batch')).products[0];
+  check('…and a rack move doesn’t lock a hand-typed batch: AZ3 can still be put right', afterMove?.batches.find((b) => b.batchNumber === 'AZ3')?.editable === true, JSON.stringify(afterMove?.batches));
+  check('the same rack again → nothing moves', data<{ moved: number }>(await owner.put('/products/grid', { products: [{ id: mp?.id, version: afterMove?.version, defaultRack: 'G-1' }], batches: [] })).moved === 0);
+  const formBody = product({ name: 'Rack Follow Tablet', barcode: '', defaultRack: 'c-1' });
+  const formMade = data<{ id: string }>(await owner.post('/products', { ...formBody, stock: { clientRequestId: randomUUID(), batchNumber: 'RF1', expiry: '2028-06', quantity: 30, mrp: 3000, purchaseRate: 2000 } }));
+  const formV = data<{ version: number }>(await owner.get(`/products/${formMade.id}`)).version;
+  const formSave = await owner.put(`/products/${formMade.id}`, { ...formBody, defaultRack: 'c-2', version: formV });
+  const rf1 = await BatchModel.findOne({ shopId: shop1, productId: formMade.id }).lean();
+  check('product form: rack C-1 → C-2 moves its stock and says so', formSave.status === 200 && rf1?.rack === 'C-2' && formSave.json.message === 'Rack Follow Tablet saved · stock moved to rack C-2' && (await MovementModel.countDocuments({ shopId: shop1, batchId: rf1._id, type: 'RACK_MOVE', rackFrom: 'C-1', rackTo: 'C-2' })) === 1, JSON.stringify([code(formSave), formSave.json.message, rf1?.rack]));
   const gridClash = await owner.put('/products/grid', { products: [], batches: [{ id: az2?.id, batchNumber: '25443288', expiry: '2028-01' }] });
   check('a fix onto a batch already in stock → 422', gridClash.status === 422, code(gridClash));
 

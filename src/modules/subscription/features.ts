@@ -4,7 +4,7 @@
 
 export const MODULES = ['analytics', 'pnl', 'loyalty', 'doctors', 'orders', 'roles', 'ask', 'ai', 'clinic', 'brief', 'refills', 'labels', 'tally', 'registers', 'bill-import', 'payroll'] as const;
 /** Report-centre reports a plan may lock, one by one; P&L and the day book follow `pnl`. */
-export const REPORTS = ['sales-register', 'sales-summary', 'product-sales', 'batch-sales', 'staff', 'discounts', 'stock-on-hand', 'valuation', 'expiry', 'expired', 'dead', 'movements', 'purchase-register', 'supplier-ledger', 'supplier-outstanding', 'customer-outstanding', 'top-customers', 'loyalty', 'expenses'] as const;
+export const REPORTS = ['sales-register', 'sales-summary', 'product-sales', 'batch-sales', 'staff', 'discounts', 'stock-on-hand', 'valuation', 'expiry', 'expired', 'dead', 'movements', 'purchase-register', 'supplier-ledger', 'supplier-outstanding', 'customer-outstanding', 'top-customers', 'loyalty', 'expenses', 'old-sales'] as const;
 /** Reports the law needs in every shop: never locked. */
 export const OPEN_REPORTS = ['gst-sales', 'gst-purchase', 'h1', 'x'] as const;
 

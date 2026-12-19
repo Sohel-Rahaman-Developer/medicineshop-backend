@@ -15,6 +15,7 @@ const customerSchema = new Schema(
     // B2B buyer (PLAN §35.10): printed on the bill.
     gstin: { type: String, trim: true, uppercase: true, default: '' },
     businessName: { type: String, trim: true, default: '' },
+    drugLicense: { type: String, trim: true, uppercase: true, default: '' },
     whatsappOptIn: { type: Boolean, default: false },
     smsOptIn: { type: Boolean, default: false },
     emailOptIn: { type: Boolean, default: false },

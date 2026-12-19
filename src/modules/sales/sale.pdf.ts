@@ -88,7 +88,7 @@ export async function billPdf(t: TenantContext, userId: string, id: string) {
     numberLabel: 'Bill no.',
     at: s.billDate,
     parties: [
-      { label: 'Bill to', lines: [s.buyerGstin ? (s.buyerName ?? s.customerName) : s.customerName, ...(s.customerPhone ? [s.customerPhone] : []), ...(s.buyerGstin ? [`GSTIN ${s.buyerGstin}`] : [])] },
+      { label: 'Bill to', lines: [s.buyerName || s.customerName, ...(s.customerPhone ? [s.customerPhone] : []), ...(s.buyerGstin ? [`GSTIN ${s.buyerGstin}`] : []), ...(s.buyerDl ? [`DL ${s.buyerDl}`] : [])] },
       ...(s.doctorName || s.patientName ? [{ label: 'Doctor · patient', lines: [s.doctorName || '—', `Patient: ${s.patientName || '—'}${s.rxNumber ? ` · Rx ${s.rxNumber}` : ''}`] }] : []),
     ],
     rows: s.lines.map((l, n) => {

@@ -12,6 +12,35 @@ export interface ReleaseNote {
 
 export const CHANGELOG: ReleaseNote[] = [
   {
+    version: '1.78.0',
+    date: '2026-12-19',
+    title: 'For wholesalers: buyer’s drug licence, old sales, easier racks',
+    shop: [
+      'Products → Import → Download the Excel template: Category, Schedule, GST %, units, Storage, Has expiry and Rack now have a list to pick from, taken from your shop — no spelling mistakes. A new rack can still be typed.',
+      'Header colours show what to fill: green must, blue for stock and how the product is packed, grey can stay blank.',
+      'Products → Import → Guide (it blinks until you open it once): what every column means and why it is there, which ones a wholesaler can leave blank, in your language.',
+      'A new shop’s default GST is 5% (most medicines since 22 Sep 2025); the template’s sample uses 5% too. Your own setting in Settings → Tax does not change.',
+      'PACKET shows as “PACKET (same as PACK)” so it is clear they are one unit.',
+      'Change a product’s rack (Quick edit or the product form) and its stock moves to the new rack too; Movements shows each as a Rack move.',
+      'Stock adjustment: “All 3 batches” adds every batch of a medicine in one tap, and Rack transfer has “Move all to” to send them all to one rack.',
+      'Wholesale: Settings → Buyer’s drug licence on bills. When on, a shop or clinic customer needs its drug licence number, and it prints on their bill under Bill to. Off for everyone else.',
+      'Reports → Sales summary PDF: one neat paper for the owner of any range you pick (Today, Yesterday, this month or your own dates) — net sales, bills, average bill, gross profit, GST and returns, each against the same number of days before, a sales chart, how customers paid, categories, top 10 products and who billed. Always in English; on a phone, Share sends it to WhatsApp.',
+      'Reports → Import old sales: bring in the sales register from your old software, for reports only. Stock, the cash drawer, day close and your bill numbers don’t change; such bills show as Imported. GST counts them only when you tick “Include imported sales”.',
+      'The sign-in code page shows the email you typed in full, so a typing mistake is easy to see.',
+      'With one shop, it opens straight away even if this browser remembered another shop.',
+    ],
+    admin: [
+      'What’s new in Admin: after an update, a note shows once what changed for the team; releases only for shops stay quiet.',
+      'Platform alert emails name the jobs that failed, so you don’t need the server log to know which.',
+    ],
+    api: [
+      'GET /products/import/template: a hidden 4th sheet “Lists” and list data validations on the first sheet, from the shop’s categories, tax rates and active racks. New shops get settings.tax.defaultGstRate 5 (was 12); the fallback for a shop without it is 5.',
+      'PUT /products/:id and POST /products/grid move the product’s stock on its old rack (or none) to the new default rack with RACK_MOVE lines; the grid returns moved. A rack move no longer locks a batch in Quick edit.',
+      'PUT /shop/buyer-dl { on }; /pos/settings has buyerDl. Customers take drugLicense (needed for a GSTIN or business name while on → 422 body.drugLicense). Bills copy buyerDl and the PDF prints “DL …”.',
+      'GET /old-sales/template, POST /old-sales/import { clientRequestId, dryRun, fileName, importId?, rows ≤ 1000 }, GET /old-sales/imports, DELETE /old-sales/imports/:id. Report old-sales; sales-register lists imported bills with status Imported; GET /reports/gst and /reports/r/gst-sales take imported=1 and GST returns imported { included, lines }; analytics sales trend has imported per day. The report has its own plan lock report:old-sales (every Pro plan gets it; Basic only if the admin ticks it in Packages).',
+    ],
+  },
+  {
     version: '1.77.0',
     date: '2026-12-16',
     title: 'Refer a shop — get 2 months free',

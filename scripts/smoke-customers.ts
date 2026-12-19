@@ -204,6 +204,47 @@ async function main() {
   check('an unknown language → English', (await owner.post('/customers', { name: 'Hari Again', phone: '98300 77777' })).json.error?.message === '+919830077777 is already Hari Das');
   owner.lang = undefined;
 
+  section('8. Buyer’s drug licence (wholesale): a switch, needed on a shop or clinic, printed on its bill');
+  const { pdfWords } = await import('../src/core/pdf-text.js');
+  const dlField = (r: Res) => (r.json.error as { details?: { field: string; message: string }[] } | undefined)?.details?.find((d) => d.field === 'body.drugLicense')?.message;
+  const pos = async () => data<{ buyerDl: boolean }>(await owner.get('/pos/settings')).buyerDl;
+  check('off to start', !(await pos()));
+  const early = await owner.post('/customers', { name: 'Dr Roy', phone: '98300 66001', businessName: 'Roy Clinic' });
+  check('while off, a clinic without a DL is fine', early.status === 201, code(early));
+  check('cashier can’t turn it on → 403', (await cashier.put('/shop/buyer-dl', { on: true })).status === 403);
+  const on = await owner.put('/shop/buyer-dl', { on: true });
+  check('owner turns it on · “Buyer’s drug licence is on” · audited', on.status === 200 && on.json.message === "Buyer's drug licence is on" && (await pos()) && (await AuditLogModel.countDocuments({ shopId: shop1, text: /turned on the buyer's drug licence on bills/ })) === 1, `${code(on)} ${on.json.message ?? ''}`);
+  const noDl = await owner.post('/customers', { name: 'Mr Ghosh', phone: '98300 66002', businessName: 'Ghosh Medicals' });
+  check('a shop customer without its DL → 422 on drugLicense', noDl.status === 422 && dlField(noDl) === 'Add the drug licence number of this shop or clinic', code(noDl));
+  check('…a GSTIN alone counts as a business too → 422', (await owner.post('/customers', { name: 'Mr Pal', phone: '98300 66003', gstin: '19AAACA1234B1Z5' })).status === 422);
+  check('a walk-in customer needs no DL', (await owner.post('/customers', { name: 'Tapas Roy', phone: '98300 66004' })).status === 201);
+  const ghosh = await owner.post('/customers', { name: 'Mr Ghosh', phone: '98300 66002', businessName: 'Ghosh Medicals', drugLicense: ' wb/kol/20b/1234 ' });
+  const gh = data<Cust & { drugLicense: string }>(ghosh);
+  check('with its DL → saved in capitals', ghosh.status === 201 && gh.drugLicense === 'WB/KOL/20B/1234', code(ghosh));
+  const roy = data<Cust>(early);
+  check('editing the clinic saved while off now asks for its DL → 422', (await owner.put(`/customers/${roy.id}`, { name: 'Dr Roy', phone: '98300 66001', businessName: 'Roy Clinic', version: roy.version })).status === 422);
+  const royUp = await owner.put(`/customers/${roy.id}`, { name: 'Dr Roy', phone: '98300 66001', businessName: 'Roy Clinic', drugLicense: 'WB/KOL/21B/77', version: roy.version });
+  check('…with it → saved', royUp.status === 200 && data<{ drugLicense: string }>(royUp).drugLicense === 'WB/KOL/21B/77', code(royUp));
+  owner.lang = 'hi';
+  const dlHi = await owner.post('/customers', { name: 'Mr Kar', phone: '98300 66005', businessName: 'Kar Pharma' });
+  check('hi: the DL message in Hindi', dlField(dlHi) === 'इस दुकान या क्लिनिक का ड्रग लाइसेंस नंबर डालें', code(dlHi));
+  owner.lang = undefined;
+  type DlBill = { id: string; buyerDl: string | null; buyerName: string | null; buyerGstin: string | null };
+  const sell = async (customerId?: string) => data<DlBill>(await owner.post('/sales', bill([{ productId: dolo, quantity: 1, unit: 'STRIP' }], { ...(customerId ? { customerId } : {}), payments: [{ mode: 'CASH', amount: 3000 }] })));
+  const ghBill = await sell(gh.id);
+  const gBill = data<DlBill>(await owner.get(`/sales/${ghBill.id}`));
+  check('Ghosh’s bill carries its DL and business name, no GSTIN', gBill.buyerDl === 'WB/KOL/20B/1234' && gBill.buyerName === 'Ghosh Medicals' && gBill.buyerGstin === null, JSON.stringify(gBill));
+  const pdf = await owner.get(`/sales/${ghBill.id}/pdf`);
+  const pw = pdf.status === 200 ? (await pdfWords(pdf.body)).flat().map((w) => w.text).join(' ') : '';
+  check('…and its PDF prints “Ghosh Medicals” and “DL WB/KOL/20B/1234” under Bill to', pw.includes('Ghosh Medicals') && pw.includes('DL WB/KOL/20B/1234'), `${String(pdf.status)} ${pw.slice(0, 300)}`);
+  const wb = await sell();
+  check('a walk-in bill has no DL', data<DlBill>(await owner.get(`/sales/${wb.id}`)).buyerDl === null);
+  const off = await owner.put('/shop/buyer-dl', { on: false });
+  check('turned off → “Buyer’s drug licence is off”', off.status === 200 && off.json.message === "Buyer's drug licence is off" && !(await pos()), code(off));
+  const ob = data<DlBill>(await owner.get(`/sales/${(await sell(gh.id)).id}`));
+  check('while off, Ghosh’s next bill prints no DL; the earlier bill keeps it', ob.buyerDl === null && ob.buyerName === null && data<DlBill>(await owner.get(`/sales/${ghBill.id}`)).buyerDl === 'WB/KOL/20B/1234', JSON.stringify(ob));
+  check('while off, a clinic without a DL saves again', (await owner.post('/customers', { name: 'Mr Kar', phone: '98300 66005', businessName: 'Kar Pharma' })).status === 201);
+
   await h.close();
   finish();
 }

@@ -156,6 +156,21 @@ shopRouter.put(
   }),
 );
 
+// Wholesale: the buyer's drug licence on shop and clinic customers and their bills.
+shopRouter.put(
+  '/buyer-dl',
+  requirePermission('settings', 'edit'),
+  validate({ body: z.object({ on: z.boolean() }).strict() }),
+  asyncHandler(async (req: Request, res: Response) => {
+    const t = tenantOf(req);
+    const actor = await actorOf(req);
+    const on = (req.body as { on: boolean }).on;
+    await ShopModel.updateOne({ _id: t.shopId }, { $set: { 'settings.billing.buyerDl': on } });
+    await audit({ shopId: t.shopId, userId: actor.id, userName: actor.name, action: 'update', module: 'settings', entityName: "Buyer's drug licence", text: on ? `${actor.name} turned on the buyer's drug licence on bills` : `${actor.name} turned off the buyer's drug licence on bills`, ip: req.ip });
+    sent(res, { on }, on ? "Buyer's drug licence is on" : "Buyer's drug licence is off");
+  }),
+);
+
 // D107: up to 7 days for the counter to add the doctor after a bill.
 shopRouter.put(
   '/rx-edit-hours',

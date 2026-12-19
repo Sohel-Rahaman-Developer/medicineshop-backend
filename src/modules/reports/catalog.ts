@@ -14,6 +14,7 @@ import { ShopModel } from '../shops/shop.model';
 import { BatchModel } from '../stock/batch.model';
 import { expiryRange, NO_EXPIRY } from '../stock/stock.domain';
 import { MovementModel } from '../stock/movement.model';
+import { OldSaleModel } from '../oldsales/old-sale.model';
 import { SupplierModel } from '../suppliers/supplier.model';
 import { StockTransferModel } from '../transfers/transfer.model';
 import { daybook, pnl, pnlByDay } from './pnl.service';
@@ -37,6 +38,8 @@ export interface Params {
   month: string;
   /** v1.25.3: every shop on one GSTIN together (GST reports only). */
   shops?: Types.ObjectId[];
+  /** GST reports: add the sales imported from the old software (off unless ticked). */
+  imported?: boolean;
 }
 
 export interface Report {
@@ -71,9 +74,16 @@ const REPORTS: Report[] = [
     name: 'Sales register',
     range: 'range',
     cols: [c('bill', 'Bill'), c('date', 'Date', 'datetime'), c('customer', 'Customer'), c('items', 'Items', 'num'), c('discount', 'Discount', 'money'), c('tax', 'Tax', 'money'), c('total', 'Total', 'money'), c('mode', 'Mode'), c('status', 'Status'), c('by', 'By')],
+    note: 'Bills marked Imported came from your old software: they are in these totals, never in stock or the drawer.',
     rows: async (t, p) => {
-      const s = await SaleModel.find({ shopId: t.shopId, billDate: inRange(p) }).sort({ billDate: -1 }).limit(MAX).select('billNumber billDate customerName lines totalDiscount totalTax grandTotal paymentMode status createdByName').lean();
-      const rows = s.map((x) => ({ bill: x.billNumber, date: x.billDate.toISOString(), customer: x.customerName, items: x.lines.length, discount: x.totalDiscount, tax: x.totalTax, total: x.grandTotal, mode: x.paymentMode, status: x.status, by: x.createdByName }));
+      const [s, old] = await Promise.all([
+        SaleModel.find({ shopId: t.shopId, billDate: inRange(p) }).sort({ billDate: -1 }).limit(MAX).select('billNumber billDate customerName lines totalDiscount totalTax grandTotal paymentMode status createdByName').lean(),
+        oldBills(t.shopId, p),
+      ]);
+      const rows = [
+        ...s.map((x) => ({ bill: x.billNumber, date: x.billDate.toISOString(), customer: x.customerName, items: x.lines.length, discount: x.totalDiscount, tax: x.totalTax, total: x.grandTotal, mode: x.paymentMode, status: x.status, by: x.createdByName })),
+        ...old.map((x) => ({ bill: x.bill, date: x.date.toISOString(), customer: x.customer || 'Walk-in', items: x.items, discount: 0, tax: x.tax, total: x.total, mode: '—', status: 'Imported', by: '—' })),
+      ].sort((a, b) => b.date.localeCompare(a.date));
       return totalRow(rows.filter((r) => r.status !== 'cancelled'), { bill: 'Total (not cancelled)' }, ['items', 'discount', 'tax', 'total']).concat(rows.filter((r) => r.status === 'cancelled'));
     },
   },
@@ -133,6 +143,19 @@ const REPORTS: Report[] = [
         { $limit: MAX },
       ]);
       return totalRow(g.map((x) => ({ product: x.name, batch: x.batch, expiry: exp(x.expiry), qty: x.qty, revenue: x.revenue, cost: x.cost, profit: x.revenue - x.cost })), { product: 'Total' }, ['revenue', 'cost', 'profit']);
+    },
+  },
+  {
+    key: 'old-sales',
+    group: 'Sales',
+    name: 'Imported sales (old software)',
+    range: 'range',
+    note: 'Sales brought in from your old software, line by line. Reports only: no stock, drawer or bill numbers were changed.',
+    cols: [c('date', 'Date', 'date'), c('bill', 'Bill'), c('customer', 'Customer'), c('gstin', 'GSTIN'), c('item', 'Product'), c('qty', 'Qty', 'num'), c('rate', 'GST %', 'pct'), c('taxable', 'Taxable', 'money'), c('tax', 'GST', 'money'), c('total', 'Total', 'money')],
+    rows: async (t, p) => {
+      const lines = await OldSaleModel.find({ shopId: t.shopId, billDate: inRange(p) }).sort({ billDate: -1, billNumber: 1 }).limit(MAX).lean();
+      const rows = lines.map((x) => ({ date: istIsoDay(x.billDate), bill: x.billNumber, customer: x.customerName || 'Walk-in', gstin: x.buyerGstin || '—', item: x.item, qty: x.quantity ?? null, rate: x.gstRate, taxable: x.taxable, tax: x.cgst + x.sgst + x.igst, total: x.total }));
+      return totalRow(rows, { date: 'Total', rate: null, qty: null }, ['taxable', 'tax', 'total']);
     },
   },
   {
@@ -458,6 +481,17 @@ async function scheduleRows(t: TenantContext, p: Params, schedule: string) {
 }
 
 /** HSN + rate from each line's snapshot (D62), returns taken out at their own line's rate. */
+/** Imported old bills in a range: one row a bill (number + day). */
+export async function oldBills(shopId: Types.ObjectId | { $in: Types.ObjectId[] }, p: Pick<Params, 'from' | 'to'>, b2bOnly = false) {
+  return OldSaleModel.aggregate<{ bill: string; date: Date; customer: string; gstin: string; items: number; taxable: number; cgst: number; sgst: number; igst: number; tax: number; total: number }>([
+    { $match: { shopId, billDate: inRange({ ...p, month: '' }), ...(b2bOnly ? { buyerGstin: { $ne: '' } } : {}) } },
+    { $group: { _id: { b: '$billNumber', d: '$billDate' }, customer: { $first: '$customerName' }, gstin: { $first: '$buyerGstin' }, items: { $sum: 1 }, taxable: { $sum: '$taxable' }, cgst: { $sum: '$cgst' }, sgst: { $sum: '$sgst' }, igst: { $sum: '$igst' }, total: { $sum: '$total' } } },
+    { $sort: { '_id.d': -1 } },
+    { $limit: MAX },
+    { $project: { _id: 0, bill: '$_id.b', date: '$_id.d', customer: 1, gstin: 1, items: 1, taxable: 1, cgst: 1, sgst: 1, igst: 1, tax: { $add: ['$cgst', '$sgst', '$igst'] }, total: 1 } },
+  ]);
+}
+
 export const shopsOf = (t: TenantContext, p: { shops?: Types.ObjectId[] }) => (p.shops ? { $in: p.shops } : t.shopId);
 
 /** Same state: CGST + SGST halves (as on the transfer's invoice); another state: IGST. */
@@ -478,10 +512,12 @@ export async function transfersOut(t: TenantContext, p: Params) {
 export async function gstSales(t: TenantContext, p: Params) {
   const key = { hsn: '$lines.hsn', rate: '$lines.gstRate' };
   const sid = shopsOf(t, p);
-  const [s, r, tr] = await Promise.all([
+  const [s, r, tr, old] = await Promise.all([
     SaleModel.aggregate<TaxAgg>([{ $match: { shopId: sid, billDate: inRange(p), ...live } }, { $unwind: '$lines' }, { $group: { _id: key, taxable: { $sum: '$lines.taxableAmount' }, cgst: { $sum: '$lines.cgst' }, sgst: { $sum: '$lines.sgst' }, igst: { $sum: '$lines.igst' } } }]),
     SaleReturnModel.aggregate<TaxAgg>([{ $match: { shopId: sid, returnDate: inRange(p) } }, { $unwind: '$lines' }, { $group: { _id: key, taxable: { $sum: '$lines.taxable' }, cgst: { $sum: '$lines.cgst' }, sgst: { $sum: '$lines.sgst' }, igst: { $sum: '$lines.igst' } } }]),
     transfersOut(t, p),
+    // Imported lines carry no HSN: they add up under their rate alone.
+    p.imported ? OldSaleModel.aggregate<TaxAgg>([{ $match: { shopId: sid, billDate: inRange(p) } }, { $group: { _id: { hsn: '', rate: '$gstRate' }, taxable: { $sum: '$taxable' }, cgst: { $sum: '$cgst' }, sgst: { $sum: '$sgst' }, igst: { $sum: '$igst' } } }]) : Promise.resolve([]),
   ]);
   const m = new Map<string, { hsn: string; rate: number; taxable: number; cgst: number; sgst: number; igst: number }>();
   const add = (x: (typeof s)[number], sign: number) => {
@@ -495,6 +531,7 @@ export async function gstSales(t: TenantContext, p: Params) {
   };
   s.forEach((x) => { add(x, 1); });
   tr.forEach((x) => { add(x, 1); });
+  old.forEach((x) => { add(x, 1); });
   r.forEach((x) => { add(x, -1); });
   return [...m.values()].sort((a, b) => a.rate - b.rate || b.taxable - a.taxable);
 }

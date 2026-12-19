@@ -69,7 +69,7 @@ async function main() {
 
   section('1. The catalog and who may');
   const cat = data<{ key: string }[]>(await owner.get('/reports/catalog'));
-  check('25 reports in the catalog', cat.length === 25, String(cat.length));
+  check('26 reports in the catalog', cat.length === 26, String(cat.length));
   check('cashier (no reports) → 403', (await cashier.get('/reports/catalog')).status === 403 && (await cashier.get(`/reports/r/sales-register?${range}`)).status === 403);
   check('unknown report → 404; range report without dates → 422; bad month → 422', (await owner.get(`/reports/r/nope?${range}`)).status === 404 && (await owner.get('/reports/r/sales-register')).status === 422 && (await owner.get('/reports/r/daybook?month=2026-13')).status === 422);
 
@@ -153,6 +153,37 @@ async function main() {
   const other = await h.signIn('kakoli@rep2.test');
   other.shopId = data<{ id: string }>(await other.post('/shops', shopBody('Kakoli Pharmacy'))).id;
   check('sales register and GST empty', data<Report>(await other.get(`/reports/r/sales-register?${range}`)).count === 0 && data<Gst>(await other.get(`/reports/gst?month=${month}`)).outTax === 0);
+
+  section('9. Sales summary PDF: the owner’s paper for any range');
+  const { pdfWords } = await import('../src/core/pdf-text.js');
+  const { day, rupees } = await import('../src/core/export.js');
+  const { SaleModel } = await import('../src/modules/sales/sale.model.js');
+  const text = async (r: Res) => (r.status === 200 ? (await pdfWords(r.body)).flat().map((w) => w.text).join(' ') : '');
+  const day0 = day(new Date(`${isoDay()}T00:00:00+05:30`));
+  const sp = await owner.raw('GET', `/reports/summary/pdf?${range}`);
+  const st = await text(sp);
+  check('today → a PDF named Sales-summary-<day>.pdf', sp.status === 200 && (sp.headers.get('content-type') ?? '').includes('pdf') && (sp.headers.get('content-disposition') ?? '').includes(`Sales-summary-${isoDay()}.pdf`), `${String(sp.status)} ${sp.headers.get('content-disposition') ?? ''}`);
+  check(`…headed with the shop and “Today, ${day0}”, by the hour`, st.includes('Shri Ram Medical Store') && st.includes(`Today, ${day0}`) && st.includes('Sales by hour') && st.includes('One day'), st.slice(0, 400));
+  check('…net sales ₹107.00 (billed ₹137.00 − returns); 3 bills; average ₹45.67', st.includes('₹107.00') && st.includes('Billed ₹137.00 − returns') && st.includes('₹45.67'), st.slice(0, 900));
+  check(`…gross profit = the P&L (${rupees(P.gross)}); GST collected ₹8.48; 1 return`, st.includes(rupees(P.gross)) && st.includes('₹8.48') && st.includes('1 return') && st.includes('margin on sales before GST'), st.slice(0, 900));
+  check('…discount given ₹3.00; paid all in cash; Dolo tops with 45 tablet; who billed', st.includes('Discount given ₹3.00') && st.includes('Cash') && st.includes('100%') && st.includes('Dolo 650 Tablet') && st.includes('45 tablet') && st.includes('Who billed'), st.slice(0, 1400));
+  check('…nothing the day before to compare', st.includes('Nothing the day before'), st.slice(0, 900));
+  const three = await text(await owner.raw('GET', `/reports/summary/pdf?from=${isoDay(-2)}&to=${isoDay()}`));
+  check('3 days → by the day, a range title, “3 days”', three.includes('Sales by day') && three.includes(`– ${day0}`) && three.includes('3 days') && three.includes('Nothing the 3 days before'), three.slice(0, 500));
+  check('100 days → by the month', (await text(await owner.raw('GET', `/reports/summary/pdf?from=${isoDay(-99)}&to=${isoDay()}`))).includes('Sales by month'));
+  const yday = await text(await owner.raw('GET', `/reports/summary/pdf?from=${isoDay(-1)}&to=${isoDay(-1)}`));
+  check('yesterday (no bills) → “Yesterday, …” and “No bills in this range”', yday.includes('Yesterday, ') && yday.includes('No bills in this range'), yday.slice(0, 400));
+  check('another shop → “No bills in this range”', (await text(await other.raw('GET', `/reports/summary/pdf?${range}`))).includes('No bills in this range'));
+  const kp = await keeper.raw('GET', `/reports/summary/pdf?${range}`);
+  const cp = await cashier.raw('GET', `/reports/summary/pdf?${range}`);
+  const ap = await accountant.raw('GET', `/reports/summary/pdf?${range}`);
+  check('accountant (reports: VX) gets it; stock keeper (V) and cashier → 403', ap.status === 200 && kp.status === 403 && cp.status === 403, `${String(ap.status)} ${String(kp.status)} ${String(cp.status)}`);
+  const bad = [await owner.get(`/reports/summary/pdf?from=${isoDay()}&to=${isoDay(-1)}`), await owner.get('/reports/summary/pdf'), await owner.get(`/reports/summary/pdf?${range}&x=1`)];
+  check('To before From, no dates, an unknown field → 422', bad.every((r) => r.status === 422), bad.map(code).join(' | '));
+  // The ₹50 Alprax bill moves to yesterday: today ₹57 against yesterday ₹50.
+  await SaleModel.updateOne({ shopId: shop1, _id: data<{ id: string }>(cH1).id }, { $set: { billDate: new Date(Date.now() - DAY) } });
+  const moved = await text(await owner.raw('GET', `/reports/summary/pdf?${range}`));
+  check('…against the day before: ▲ 14% on net sales, was ₹50.00', moved.includes('₹57.00') && moved.includes('▲ 14% vs the day before') && moved.includes('Was ₹50.00'), moved.slice(0, 1200));
 
   await h.close();
   finish();

@@ -49,7 +49,7 @@ async function main() {
     tally: [(c) => c.get(`/reports/tally?month=${month}`), (c) => c.get(`/reports/tally/file?month=${month}&kind=vouchers`)],
     payroll: [(c) => c.get(`/payroll/month?month=${month}`), (c) => c.get(`/attendance/day?day=${today}`), (c) => c.get(`/attendance/month?month=${month}`), (c) => c.put('/attendance', {}), (c) => c.post('/payroll/employees', {}), (c) => c.post('/payroll/pay', {}), (c) => c.del('/payroll/entries/000000000000000000000000', {})],
     registers: [(c) => c.get(`/reports/registers/sales?${range}`), (c) => c.get(`/reports/registers/stock`), (c) => c.get(`/reports/registers/purchases/export?${range}&format=xlsx`)],
-    ...Object.fromEntries(REPORTS.map((k) => [`report:${k}`, [(c: Client) => c.get(`/reports/r/${k}?${range}&month=${month}`), (c: Client) => c.get(`/reports/r/${k}/export?${range}&month=${month}&format=xlsx`)]])),
+    ...Object.fromEntries(REPORTS.map((k) => [`report:${k}`, [(c: Client) => c.get(`/reports/r/${k}?${range}&month=${month}`), (c: Client) => c.get(`/reports/r/${k}/export?${range}&month=${month}&format=xlsx`), ...(k === 'sales-summary' ? [(c: Client) => c.get(`/reports/summary/pdf?${range}`)] : [])]])),
   };
 
   section('1. Every feature has its probes');
@@ -92,7 +92,7 @@ async function main() {
   const shut = Object.entries(never).filter(([, r]) => r.status !== 200).map(([k, r]) => `${k} ${code(r)}`);
   check('GST, H1, X, the doctor list for a bill, customers, expenses, stock, sales: 200', shut.length === 0, shut.join(' | '));
   const catalog = data<{ key: string; locked: boolean }[]>(await owner.get('/reports/catalog'));
-  check('the report list stays open and marks each report: GST / H1 / X open, the rest locked', catalog.length === 25 && catalog.filter((r) => !r.locked).map((r) => r.key).sort().join() === [...OPEN_REPORTS].sort().join(), JSON.stringify(catalog.filter((r) => !r.locked)));
+  check('the report list stays open and marks each report: GST / H1 / X open, the rest locked', catalog.length === 26 && catalog.filter((r) => !r.locked).map((r) => r.key).sort().join() === [...OPEN_REPORTS].sort().join(), JSON.stringify(catalog.filter((r) => !r.locked)));
 
   section('5. One report ticked opens that report only');
   await basicOpens(['report:expiry']);

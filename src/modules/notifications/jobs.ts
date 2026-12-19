@@ -202,7 +202,7 @@ export async function tick(now = new Date()) {
   if ((await gateway()).mode === 'razorpay' && (await claim(`reconcile:${now.toISOString().slice(0, 13)}`, now))) {
     await reconcile(now).catch(async (err: unknown) => {
       logger.error({ err }, 'Payment reconcile failed');
-      await signal('job_fail', now);
+      await signal('job_fail', now, 'Payment reconcile');
     });
     ran.push('reconcile');
   }
@@ -210,12 +210,12 @@ export async function tick(now = new Date()) {
   if (await claim(`aireads:${now.toISOString().slice(0, 15)}`, now)) {
     const back = await settleStuckReads(now).catch(async (err: unknown) => {
       logger.error({ err }, 'AI read settle failed');
-      await signal('job_fail', now);
+      await signal('job_fail', now, 'AI read settle');
       return 0;
     });
     const asks = await settleStuckQuestions(now).catch(async (err: unknown) => {
       logger.error({ err }, 'AI question settle failed');
-      await signal('job_fail', now);
+      await signal('job_fail', now, 'AI question settle');
       return 0;
     });
     if (asks) ran.push(`asks:${String(asks)}`);
@@ -223,28 +223,28 @@ export async function tick(now = new Date()) {
     // D109, once: tokens become ₹0.10 each and the monthly free AI replaces welcome tokens — before any welcome below.
     const moved = await tokensToTenPaise(now).catch(async (err: unknown) => {
       logger.error({ err }, 'Moving AI tokens to ₹0.10 failed');
-      await signal('job_fail', now);
+      await signal('job_fail', now, 'Moving AI tokens to ₹0.10');
       return 0;
     });
     if (moved) ran.push(`tokens:${String(moved)}`);
     // Once, after that: ₹0.01 tokens (₹1 = 100 tokens) — every balance × 10, the same money.
     const paise = await tokensToOnePaise(now).catch(async (err: unknown) => {
       logger.error({ err }, 'Moving AI tokens to ₹0.01 failed');
-      await signal('job_fail', now);
+      await signal('job_fail', now, 'Moving AI tokens to ₹0.01');
       return 0;
     });
     if (paise) ran.push(`paise:${String(paise)}`);
     // D96: shops made before the welcome coins get theirs too (none while welcomeCoins is 0, D109).
     const welcomed = await welcomeMissing().catch(async (err: unknown) => {
       logger.error({ err }, 'Welcome coins failed');
-      await signal('job_fail', now);
+      await signal('job_fail', now, 'Welcome coins');
       return 0;
     });
     if (welcomed) ran.push(`welcome:${String(welcomed)}`);
     // D97: AI credit under the admin's line → the super admins, once a day per provider.
     const low = await lowCredits().catch(async (err: unknown) => {
       logger.error({ err }, 'AI credit check failed');
-      await signal('job_fail', now);
+      await signal('job_fail', now, 'AI credit');
       return [];
     });
     const fresh = [];
@@ -257,7 +257,7 @@ export async function tick(now = new Date()) {
     // An announced price rise for a model in use → the super admins, once, a week before.
     const rises = await aiSettings(now).then((s) => noticesDue(s, now)).catch(async (err: unknown) => {
       logger.error({ err }, 'AI price notice failed');
-      await signal('job_fail', now);
+      await signal('job_fail', now, 'AI price notice');
       return [];
     });
     const told = [];
@@ -272,14 +272,14 @@ export async function tick(now = new Date()) {
   if (await claim(`usage:${now.toISOString().slice(0, 15)}`, now)) {
     await refreshUsage(now).catch(async (err: unknown) => {
       logger.error({ err }, 'Shop usage refresh failed');
-      await signal('job_fail', now);
+      await signal('job_fail', now, 'Shop usage refresh');
     });
   }
   // D129: a referred shop that now bills regularly → its referrer's free months, once an hour.
   if (await claim(`referral:${now.toISOString().slice(0, 13)}`, now)) {
     const given = await settleUse(now).catch(async (err: unknown) => {
       logger.error({ err }, 'Referral rewards failed');
-      await signal('job_fail', now);
+      await signal('job_fail', now, 'Referral rewards');
       return 0;
     });
     if (given) ran.push(`referral:${String(given)}`);
@@ -288,13 +288,13 @@ export async function tick(now = new Date()) {
   if (await claim(`demo:${now.toISOString().slice(0, 15)}`, now)) {
     demoTick(now).catch(async (err: unknown) => {
       logger.error({ err }, 'Demo shop job failed');
-      await signal('job_fail', now);
+      await signal('job_fail', now, 'Demo shop');
     });
   }
   // D126: the daily blog post once its writing time has come; it runs beside the tick.
   const blog = await autoTick(clock, now).catch(async (err: unknown) => {
     logger.error({ err }, 'Daily blog post check failed');
-    await signal('job_fail', now);
+    await signal('job_fail', now, 'Daily blog post');
     return false;
   });
   if (blog) ran.push('blogauto');
@@ -320,7 +320,7 @@ export async function tick(now = new Date()) {
       }
     } catch (err) {
       logger.error({ err, shopId: String(s._id) }, 'Scheduled job failed');
-      await signal('job_fail', now);
+      await signal('job_fail', now, `Shop jobs · ${s.name}`);
     }
   }
   const alerted = await checkAlerts(now).catch((err: unknown) => {
@@ -355,7 +355,7 @@ export function startScheduler() {
       .then((lead) => (lead ? tick() : null))
       .catch(async (err: unknown) => {
         logger.error({ err }, 'Scheduler tick failed');
-        await signal('job_fail');
+        await signal('job_fail', new Date(), 'Scheduler tick');
       })
       .finally(() => { running = false; });
   };

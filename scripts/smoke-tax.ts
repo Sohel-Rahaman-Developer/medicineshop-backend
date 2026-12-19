@@ -41,7 +41,7 @@ async function main() {
 
   section('1. A new shop starts with the old slabs (nothing changes until the owner edits)');
   const t0 = data<Tax>(await owner.get('/tax'));
-  check('No tax 0 · GST 5 · 12 · 18 · 28 · 40, default 12, HSN on', t0.rates.map((r) => `${r.name}=${String(r.rate)}`).join(',') === 'No tax=0,GST 5%=5,GST 12%=12,GST 18%=18,GST 28%=28,GST 40%=40' && t0.defaultGstRate === 12 && t0.showHsnOnBill, JSON.stringify(t0));
+  check('No tax 0 · GST 5 · 12 · 18 · 28 · 40, default 5, HSN on', t0.rates.map((r) => `${r.name}=${String(r.rate)}`).join(',') === 'No tax=0,GST 5%=5,GST 12%=12,GST 18%=18,GST 28%=28,GST 40%=40' && t0.defaultGstRate === 5 && t0.showHsnOnBill, JSON.stringify(t0));
   const cRead = await cashier.get('/tax');
   check('cashier reads the list (the product form needs it)', cRead.status === 200, code(cRead));
   const body = (rates: Rate[], over: Record<string, unknown> = {}) => ({ rates, defaultGstRate: 12, showHsnOnBill: true, ...over });

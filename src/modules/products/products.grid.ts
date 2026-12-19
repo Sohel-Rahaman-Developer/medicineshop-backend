@@ -12,7 +12,7 @@ import { assertRate, ratesOf } from '../tax/tax.service';
 import { taxRate } from '../tax/tax.validation';
 import { BatchModel } from '../stock/batch.model';
 import { MovementModel } from '../stock/movement.model';
-import { ensureRacks, refreshRollups } from '../stock/stock.ledger';
+import { ensureRacks, followRack, refreshRollups } from '../stock/stock.ledger';
 import type { Actor } from '../user/actor';
 import { ProductModel } from './product.model';
 import { duplicateOf, searchKeyOf, seesCost, sellChange } from './products.service';
@@ -60,7 +60,7 @@ export const gridSaveSchema = z
   .strict();
 export type GridSave = z.infer<typeof gridSaveSchema>;
 
-/** Only stock typed in by hand and not touched since (one OPENING move, nothing sold or moved) can be put right in place. */
+/** Only stock typed in by hand and not touched since (one OPENING move, nothing sold or moved; a rack move counts no stock) can be put right in place. */
 const LOCKED_WHY = 'Stock has been sold or moved from this batch — change it with an adjustment';
 
 /** The shop's products with their batches in stock, a page at a time, for the edit grid. */
@@ -70,7 +70,7 @@ export async function gridRows(t: TenantContext, q: GridQuery) {
   const list = await ProductModel.find(filter).sort({ nameLower: 1, _id: 1 }).skip(q.page * PAGE).limit(PAGE + 1).lean();
   const products = list.slice(0, PAGE);
   const batches = await BatchModel.find({ shopId: t.shopId, productId: { $in: products.map((p) => p._id) }, status: { $ne: 'returned' }, quantity: { $gt: 0 } }).sort({ expiryDate: 1, _id: 1 }).lean();
-  const moves = await MovementModel.aggregate<{ _id: Types.ObjectId; n: number }>([{ $match: { shopId: t.shopId, batchId: { $in: batches.map((b) => b._id) } } }, { $group: { _id: '$batchId', n: { $sum: 1 } } }]);
+  const moves = await MovementModel.aggregate<{ _id: Types.ObjectId; n: number }>([{ $match: { shopId: t.shopId, batchId: { $in: batches.map((b) => b._id) }, type: { $ne: 'RACK_MOVE' } } }, { $group: { _id: '$batchId', n: { $sum: 1 } } }]);
   const moved = new Map(moves.map((m) => [String(m._id), m.n]));
   const cost = seesCost(t);
   return {
@@ -109,7 +109,7 @@ export async function gridRows(t: TenantContext, q: GridQuery) {
 
 const fail = (field: string, message: string) => AppError.validation(message, [{ field, message }]);
 
-const openMoves = (shopId: Types.ObjectId, ids: string[], session: ClientSession) => MovementModel.find({ shopId, batchId: { $in: ids } }).session(session);
+const openMoves = (shopId: Types.ObjectId, ids: string[], session: ClientSession) => MovementModel.find({ shopId, batchId: { $in: ids }, type: { $ne: 'RACK_MOVE' } }).session(session);
 
 /** Saves the edit grid: product details and hand-typed batches put right, all or nothing. */
 export async function saveGrid(t: TenantContext, actor: Actor, input: GridSave, ip?: string) {
@@ -125,6 +125,7 @@ export async function saveGrid(t: TenantContext, actor: Actor, input: GridSave, 
     const docs = new Map((input.products.length ? await ProductModel.find({ shopId: t.shopId, _id: { $in: input.products.map((x) => x.id) } }).session(session) : []).map((d) => [String(d._id), d]));
     const saving: { doc: NonNullable<ReturnType<typeof docs.get>>; at: string }[] = [];
     const racks: { code: string; storageType: string }[] = [];
+    const shelves: { productId: Types.ObjectId; from: string; to: string }[] = [];
     for (const [i, x] of input.products.entries()) {
       const at = `body.products.${String(i)}`;
       const doc = docs.get(x.id);
@@ -150,6 +151,7 @@ export async function saveGrid(t: TenantContext, actor: Actor, input: GridSave, 
       }
       if (x.defaultRack !== undefined && x.defaultRack !== doc.defaultRack) {
         racks.push({ code: x.defaultRack, storageType: doc.storageType });
+        shelves.push({ productId: doc._id, from: doc.defaultRack, to: x.defaultRack });
         notes.push(`rack ${doc.defaultRack || '—'} → ${x.defaultRack || '—'}`);
         doc.set({ defaultRack: x.defaultRack });
       }
@@ -228,9 +230,11 @@ export async function saveGrid(t: TenantContext, actor: Actor, input: GridSave, 
       await BatchModel.bulkSave(fixed, { session });
       await MovementModel.bulkSave(moved, { session });
     }
+    // After the fixes, so a rack move's balance is the corrected quantity.
+    const shelved = await followRack(t.shopId, shelves, actor, session, now);
     if (mrps.length) await ProductModel.bulkWrite(mrps.map((m) => ({ updateOne: { filter: { shopId: t.shopId, _id: m.id }, update: { $set: { lastMrp: m.mrp } } } })), { session });
     await auditMany(logs, session);
     await refreshRollups(t.shopId, [...touched].map((id) => new Types.ObjectId(id)), session, now);
-    return { products, batches: fixed.length };
+    return { products, batches: fixed.length, moved: shelved };
   });
 }

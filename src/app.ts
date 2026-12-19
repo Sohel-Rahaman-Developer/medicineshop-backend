@@ -33,6 +33,7 @@ import { notificationsRouter } from './modules/notifications/notifications.route
 import { ordersRouter } from './modules/orders/orders.routes';
 import { clinicRouter } from './modules/clinic/clinic.routes';
 import { posRouter, saleReturnsRouter, salesRouter } from './modules/sales/sales.routes';
+import { oldSalesRouter } from './modules/oldsales/old-sales.routes';
 import { searchRouter } from './modules/search/search.routes';
 import { taxRouter } from './modules/tax/tax.routes';
 import { expensesRouter } from './modules/expenses/expenses.routes';
@@ -181,6 +182,7 @@ export function createApp() {
   app.use(`${env.API_PREFIX}/pos`, posRouter);
   app.use(`${env.API_PREFIX}/sales`, salesRouter);
   app.use(`${env.API_PREFIX}/sale-returns`, saleReturnsRouter);
+  app.use(`${env.API_PREFIX}/old-sales`, oldSalesRouter);
   app.use(`${env.API_PREFIX}/orders`, ordersRouter);
   app.use(`${env.API_PREFIX}/day-close`, dayCloseRouter);
   app.use(`${env.API_PREFIX}/customers`, customersRouter);

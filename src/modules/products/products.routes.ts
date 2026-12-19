@@ -92,8 +92,8 @@ productsRouter.get(
 productsRouter.get(
   '/import/template',
   requirePermission('products', 'create'),
-  asyncHandler(async (_req: Request, res: Response) => {
-    sendFile(res, await importTemplate(), 'MedBox24-product-import-template', 'xlsx');
+  asyncHandler(async (req: Request, res: Response) => {
+    sendFile(res, await importTemplate(tenantOf(req)), 'MedBox24-product-import-template', 'xlsx');
   }),
 );
 
@@ -172,8 +172,8 @@ productsRouter.put(
   validate({ params: idParams, body: updateProductSchema }),
   asyncHandler(async (req: Request, res: Response) => {
     const body = req.body as UpdateProductInput;
-    await svc.update(tenantOf(req), await actorOf(req), idOf(req), body, req.ip);
-    sent(res, null, `${body.name} saved`);
+    const { moved } = await svc.update(tenantOf(req), await actorOf(req), idOf(req), body, req.ip);
+    sent(res, null, moved ? `${body.name} saved · stock moved to rack ${body.defaultRack}` : `${body.name} saved`);
   }),
 );
 

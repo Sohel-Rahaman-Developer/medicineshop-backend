@@ -163,7 +163,7 @@ async function run(kind: JobKind, by: string) {
   } catch (err) {
     logger.error({ err, kind }, 'Demo shop job failed');
     await DemoModel.updateOne({ _id: 'demo' }, { $set: { busyUntil: null, 'job.state': 'failed', 'job.finishedAt': new Date(), 'job.error': err instanceof Error ? err.message.slice(0, 300) : 'Failed' } });
-    await signal('job_fail');
+    await signal('job_fail', new Date(), `Demo shop (${kind})`);
     return false;
   }
 }

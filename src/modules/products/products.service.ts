@@ -14,7 +14,7 @@ import { PurchaseModel } from '../purchases/purchase.model';
 import { BatchModel } from '../stock/batch.model';
 import { MovementModel } from '../stock/movement.model';
 import { type BatchLike, bucketOf, daysLeftOut, fefo } from '../stock/stock.domain';
-import { ensureRacks, freshRead, refreshRollups } from '../stock/stock.ledger';
+import { ensureRacks, followRack, freshRead, refreshRollups } from '../stock/stock.ledger';
 import type { Actor } from '../user/actor';
 import { photoUrl, processPhoto } from './photo';
 import { ProductModel, type Product } from './product.model';
@@ -457,8 +457,9 @@ export async function update(t: TenantContext, actor: Actor, id: string, input: 
     throw AppError.conflict('“Has an expiry date” can’t change once stock is added.');
   }
   const photo = input.photo === undefined ? undefined : input.photo === null ? null : { ...(await processPhoto(input.photo)), updatedAt: new Date() };
-  await inTransaction(async (session) => {
+  return inTransaction(async (session) => {
     await ensureRacks(t.shopId, [{ code: input.defaultRack, storageType: input.storageType }], session);
+    const shelf = { productId: doc._id, from: doc.defaultRack, to: input.defaultRack };
     doc.set(masterFields(input));
     if (!input.barcode) doc.set('barcode', undefined);
     if (photo !== undefined) doc.set('photo', photo);
@@ -469,6 +470,7 @@ export async function update(t: TenantContext, actor: Actor, id: string, input: 
     const gst = oldGst === input.gstRate ? null : { before: { gstRate: oldGst }, after: { gstRate: input.gstRate } };
     const text = `${actor.name} updated product ${input.name}${gst ? ` · GST ${String(oldGst)}% → ${String(input.gstRate)}%` : ''}${sell ? ` · ${sell}` : ''}`;
     await audit({ shopId: t.shopId, userId: actor.id, userName: actor.name, action: 'update', module: 'products', entityId: id, entityName: input.name, text, ...(gst ? { changes: gst } : {}), ip }, session);
+    return { moved: await followRack(t.shopId, [shelf], actor, session) };
   });
 }
 

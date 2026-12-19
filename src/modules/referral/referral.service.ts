@@ -160,7 +160,7 @@ export async function settleUse(now = new Date(), only?: Types.ObjectId): Promis
       if (await giveMonths(r, now)) given++;
     } catch (err) {
       logger.error({ err, referralId: String(r._id) }, 'Referral reward failed');
-      await signal('job_fail', now);
+      await signal('job_fail', now, 'Referral reward');
     }
   }
   return given;

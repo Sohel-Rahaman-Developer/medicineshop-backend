@@ -103,6 +103,10 @@ async function main() {
   check('no thank-you asked → no email', (await jobs.countDocuments({ kind: 'thank_you' })) === 1);
   const thanks = data<{ items: { type: string; title: string; body: string }[] }>(await owner.get('/notifications')).items.find((i) => i.type === 'REPORT_REWARD');
   check('the owner is thanked on the bell with what they sent and the new end', thanks?.title === 'Thank you! 2 more months free' && thanks.body.startsWith('For what you sent us: Bill total wrong when a strip is split. Your plan now runs till '), JSON.stringify(thanks));
+  owner.lang = 'hi';
+  const thanksHi = data<{ items: { type: string; title: string; body: string }[] }>(await owner.get('/notifications')).items.find((i) => i.type === 'REPORT_REWARD');
+  owner.lang = undefined;
+  check('…in Hindi when the owner reads Hindi; what they sent stays as written', thanksHi?.title === 'धन्यवाद! 2 महीने और मुफ़्त' && thanksHi.body.startsWith('आपने जो भेजा उसके लिए: Bill total wrong when a strip is split। आपका प्लान अब '), JSON.stringify(thanksHi));
   check('…and it is in the admin audit and the shop’s audit log', Boolean(await AdminAuditModel.exists({ action: 'report_reward', shopId })) && Boolean(await AuditLogModel.exists({ shopId, text: { $regex: '^MedBox24 \\(Root\\) gave 2 months free for a report' } })));
   check('31 Jan + 1 month → 28 Feb (the month’s last day)', addMonths(new Date(Date.UTC(2027, 0, 31, 18, 29)), 1).toISOString() === '2027-02-28T18:29:00.000Z');
   const sus = await root.post(`/admin/shops/${shopId}/status`, { status: 'suspended', reason: 'Licence under review' });
@@ -387,6 +391,15 @@ async function main() {
   const a3 = await checkAlerts(new Date(T.getTime() + 2 * 60_000));
   check('nothing new → no new email', a3.length === 0 && (await EmailJobModel.countDocuments({ kind: 'monitor_alert' })) === 2);
   check('an hour later the window is clear → quiet', (await checkAlerts(new Date(T.getTime() + 60 * 60_000))).length === 0);
+  // The alert names the jobs that failed, so nobody has to dig the server log for which.
+  const J = new Date(T.getTime() + 2 * 60 * 60_000);
+  await signal('job_fail', J, 'Daily blog post');
+  await signal('job_fail', J, 'Shop jobs · Shri Ram Medical Store');
+  await signal('job_fail', J, 'Daily blog post');
+  await EmailJobModel.deleteMany({ kind: 'monitor_alert' });
+  const aj = await checkAlerts(J);
+  const jobMail = await EmailJobModel.findOne({ kind: 'monitor_alert' }).lean();
+  check('a failed job alert names each job once: Daily blog post, Shop jobs · Shri Ram Medical Store', aj.join() === 'job_fail' && Boolean(jobMail?.text.includes('Scheduled jobs that failed: 3 (limit 1) — Daily blog post, Shop jobs · Shri Ram Medical Store')) && Boolean(jobMail?.html.includes('— Daily blog post, Shop jobs · Shri Ram Medical Store')), jobMail?.text ?? '-');
   // v1.72.0: one more address gets a copy of every mail to the platform team.
   const cur = data<Record<string, unknown>>(await root.get('/admin/settings'));
   const withCopy = (mailCopy: string) => root.put('/admin/settings', { settings: { ...cur, mailCopy }, reason: 'Copy of admin mail' });
