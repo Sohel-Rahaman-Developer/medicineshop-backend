@@ -11,6 +11,8 @@ const oldSaleSchema = new Schema(
     customerName: { type: String, default: '' },
     buyerGstin: { type: String, default: '' },
     item: { type: String, required: true },
+    hsnCode: { type: String, default: '' },
+    paymentMode: { type: String, default: '' },
     quantity: { type: Number, default: null },
     gstRate: { type: Number, required: true },
     taxable: { type: Number, required: true },

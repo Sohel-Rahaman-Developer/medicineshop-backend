@@ -19,6 +19,10 @@ const dayKey = (f: string) => ({ $dateToString: { format: '%Y-%m-%d', date: f, t
 
 interface Totals { bills: number; sales: number; returns: number; returnCount: number; net: number; revenue: number; gross: number; gst: number; discount: number; due: number }
 const empty = (): Totals => ({ bills: 0, sales: 0, returns: 0, returnCount: 0, net: 0, revenue: 0, gross: 0, gst: 0, discount: 0, due: 0 });
+/** Rows past this go to the Sales register Excel; the totals still count every bill. */
+export const BILL_ROWS = 3000;
+interface BillRow { no: string; at: Date; name?: string; buyer?: string; gstin?: string; items: number; modes: string[]; discount: number; tax: number; total: number; due: number; status: string }
+interface BillSum { n: number; items: number; discount: number; tax: number; total: number; due: number }
 
 /** Every number on the paper; `prev` is the same number of days just before. */
 export async function salesSummary(t: TenantContext, from: Date, to: Date) {
@@ -27,7 +31,7 @@ export async function salesSummary(t: TenantContext, from: Date, to: Date) {
   const prevFrom = new Date(from.getTime() - days * DAY);
   const live = { shopId: t.shopId, status: { $ne: 'cancelled' as const } };
   const now = { ...live, billDate: { $gte: from, $lt: end } };
-  const [sales, rets, pay, cats, top, staff, hours, old] = await Promise.all([
+  const [sales, rets, pay, cats, top, staff, hours, old, list] = await Promise.all([
     SaleModel.aggregate<{ _id: string; bills: number; total: number; taxable: number; tax: number; cost: number; discount: number; due: number }>([
       { $match: { ...live, billDate: { $gte: prevFrom, $lt: end } } },
       { $group: { _id: dayKey('$billDate'), bills: { $sum: 1 }, total: { $sum: '$grandTotal' }, taxable: { $sum: '$taxableAmount' }, tax: { $sum: '$totalTax' }, cost: { $sum: '$totalCost' }, discount: { $sum: '$totalDiscount' }, due: { $sum: '$dueAmount' } } },
@@ -50,6 +54,18 @@ export async function salesSummary(t: TenantContext, from: Date, to: Date) {
       ? SaleModel.aggregate<{ _id: number; value: number }>([{ $match: now }, { $group: { _id: { $hour: { date: '$billDate', timezone: TZ } }, value: { $sum: '$grandTotal' } } }])
       : Promise.resolve([]),
     OldSaleModel.aggregate<{ n: number; total: number }>([{ $match: { shopId: t.shopId, billDate: { $gte: from, $lt: end } } }, { $group: { _id: null, n: { $sum: 1 }, total: { $sum: '$total' } } }]),
+    // Every bill for the closing table, cancelled ones too (listed, never added), in one read.
+    SaleModel.aggregate<{ rows: BillRow[]; sum: BillSum[]; all: { n: number }[] }>([
+      { $match: { shopId: t.shopId, billDate: { $gte: from, $lt: end } } },
+      { $sort: { billDate: 1, _id: 1 } },
+      {
+        $facet: {
+          rows: [{ $limit: BILL_ROWS }, { $project: { _id: 0, no: '$billNumber', at: '$billDate', name: '$customerName', buyer: '$buyerName', gstin: '$buyerGstin', items: { $size: '$lines' }, modes: '$payments.mode', discount: '$totalDiscount', tax: '$totalTax', total: '$grandTotal', due: '$dueAmount', status: 1 } }],
+          sum: [{ $match: { status: { $ne: 'cancelled' } } }, { $group: { _id: null, n: { $sum: 1 }, items: { $sum: { $size: '$lines' } }, discount: { $sum: '$totalDiscount' }, tax: { $sum: '$totalTax' }, total: { $sum: '$grandTotal' }, due: { $sum: '$dueAmount' } } }],
+          all: [{ $count: 'n' }],
+        },
+      },
+    ]),
   ]);
 
   const first = istIsoDay(from);
@@ -120,6 +136,7 @@ export async function salesSummary(t: TenantContext, from: Date, to: Date) {
     top: top.map((p) => ({ name: p.name, qty: p.qty, unit: p.unit, value: p.value })),
     staff: staff.map((s) => ({ name: s.name, bills: s.bills, value: s.value })),
     old: { bills: old[0]?.n ?? 0, total: old[0]?.total ?? 0 },
+    bills: { rows: list[0]?.rows ?? [], sum: list[0]?.sum[0] ?? { n: 0, items: 0, discount: 0, tax: 0, total: 0, due: 0 }, all: list[0]?.all[0]?.n ?? 0 },
   };
 }
 
@@ -142,6 +159,9 @@ const short = (paise: number) => {
 
 const C = { ink: '#0f172a', muted: '#64748b', brand: '#0fb5a8', dark: '#0b3b43', soft: '#e8f7f5', line: '#dbe4e8', zebra: '#f6f9fa', up: '#067647', down: '#b42318', bar: '#12b7a7', barSoft: '#b9ece6' };
 const PAY: Record<string, string> = { CASH: 'Cash', UPI: 'UPI', CARD: 'Card', CREDIT: 'Udhaar (credit)' };
+const PAID: Record<string, string> = { CASH: 'Cash', UPI: 'UPI', CARD: 'Card', CREDIT: 'Udhaar', ADVANCE: 'Advance', POINTS: 'Points', CREDIT_NOTE: 'Credit note' };
+/** 1,23,456.00 — the column head carries the ₹, like a sheet. */
+const amt = (paise: number) => `${paise < 0 ? '−' : ''}${(Math.abs(paise) / 100).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 export type Summary = Awaited<ReturnType<typeof salesSummary>>;
 interface ShopHead { name: string; address?: { line1?: string; city?: string } | null; phone?: string; gstin?: string | null }
@@ -161,7 +181,9 @@ export function renderSummary(s: Summary, shop: ShopHead | null, logo: Buffer | 
   doc.on('data', (c: Buffer) => chunks.push(c));
   const done = new Promise<Buffer>((resolve) => doc.on('end', () => { resolve(Buffer.concat(chunks)); }));
   const M = 36;
-  const W = doc.page.width - 2 * M;
+  // The bills sheet turns the paper sideways; W follows the page.
+  let layout: 'portrait' | 'landscape' = 'portrait';
+  let W = doc.page.width - 2 * M;
   const bottom = () => doc.page.height - M - 26;
   const name = shop?.name ?? 'MedBox24';
 
@@ -174,8 +196,10 @@ export function renderSummary(s: Summary, shop: ShopHead | null, logo: Buffer | 
   };
   const ensure = (h: number) => {
     if (doc.y + h <= bottom()) return;
-    doc.addPage();
-    doc.font('b').fontSize(10).fillColor(C.dark).text(name, M, M, { width: W / 2, lineBreak: false });
+    doc.addPage({ size: 'A4', layout, margin: M });
+    W = doc.page.width - 2 * M;
+    doc.font('b').fontSize(10).fillColor(C.dark);
+    doc.text(fit(name, W / 2 - 10), M, M, { width: W / 2, lineBreak: false });
     doc.font('r').fontSize(9).fillColor(C.muted).text(`Sales summary · ${title}`, M + W / 2, M, { width: W / 2, align: 'right', lineBreak: false });
     doc.moveTo(M, M + 16).lineTo(M + W, M + 16).lineWidth(0.5).stroke(C.line);
     doc.y = M + 28;
@@ -195,9 +219,14 @@ export function renderSummary(s: Summary, shop: ShopHead | null, logo: Buffer | 
     doc.image(logo, M + 4, 26, { fit: [48, 48] });
     nx = M + 68;
   }
-  doc.font('b').fontSize(17).fillColor('#ffffff').text(fit(name, 300), nx, 28, { width: 300, lineBreak: false });
+  // A wholesaler's long name gets smaller, then takes two lines; never cut short.
+  let ns = 17;
+  doc.font('b').fontSize(ns);
+  while (ns > 13 && doc.widthOfString(name) > 300) doc.fontSize((ns -= 0.5));
+  const twoLines = doc.widthOfString(name) > 300;
+  doc.fillColor('#ffffff').text(name, nx, twoLines ? 20 : 28 + (17 - ns) / 2, { width: 300, height: twoLines ? 34 : undefined, lineBreak: twoLines, ellipsis: true, lineGap: -1 });
   const addr = shop ? [shop.address?.line1, shop.address?.city, shop.phone, shop.gstin ? `GSTIN ${shop.gstin}` : ''].filter(Boolean).join(' · ') : '';
-  doc.font('r').fontSize(8.5).fillColor('#cfe9e6').text(addr, nx, 52, { width: 300, height: 24, ellipsis: true });
+  doc.font('r').fontSize(8.5).fillColor('#cfe9e6').text(addr, nx, twoLines ? 60 : 52, { width: 300, height: 24, ellipsis: true });
   doc.font('b').fontSize(8).fillColor('#5fe0d3').text('SALES SUMMARY', M + W - 220, 28, { width: 220, align: 'right', characterSpacing: 1.5, lineBreak: false });
   doc.font('b').fontSize(13).fillColor('#ffffff').text(title, M + W - 220, 42, { width: 220, align: 'right', lineBreak: false });
   doc.font('r').fontSize(8.5).fillColor('#cfe9e6').text(s.days === 1 ? 'One day' : `${String(s.days)} days`, M + W - 220, 62, { width: 220, align: 'right', lineBreak: false });
@@ -317,43 +346,130 @@ export function renderSummary(s: Summary, shop: ShopHead | null, logo: Buffer | 
     split(M + half + 20, 'By category', s.category);
     doc.y = sy + 20 + Math.max(s.payment.length, Math.min(rows, s.category.length), 1) * rh + 14;
 
-    // Tables.
-    const table = (label: string, cols: { label: string; w: number; num?: boolean }[], body: string[][]) => {
-      ensure(20 + 18 + (body.length <= 12 ? body.length : 3) * 18);
+    // Tables: the head repeats on every new page; money shrinks to fit, never cut.
+    // `keep`: a bill number or GSTIN shrinks to fit, never cut like a name.
+    type Col = { label: string; w: number; num?: boolean; keep?: boolean };
+    const table = (label: string, cols: Col[], body: string[][], o: { size?: number; dim?: (i: number) => boolean; foot?: string[][] } = {}) => {
+      const size = o.size ?? 8.5;
+      const rh = size + 9.5;
+      ensure(20 + rh + Math.min(body.length, 3) * rh);
       heading(label);
       const total = cols.reduce((a, c) => a + c.w, 0);
       const widths = cols.map((c) => (W * c.w) / total);
-      const line = (cells: string[], bold: boolean, fill: string | null) => {
-        ensure(18);
+      const line = (cells: string[], bold: boolean, fill: string | null, color: string) => {
         const y = doc.y;
-        if (fill) doc.rect(M, y, W, 18).fill(fill);
+        if (fill) doc.rect(M, y, W, rh).fill(fill);
         let x = M;
         cells.forEach((c, i) => {
-          const w = widths[i] ?? 40;
-          doc.font(bold ? 'b' : 'r').fontSize(8.5).fillColor(bold ? C.dark : C.ink);
-          doc.text(fit(c, w - 10), x + 5, y + 5, { width: w - 10, align: cols[i]?.num ? 'right' : 'left', lineBreak: false });
-          x += w;
+          const w = (widths[i] ?? 40) - 10;
+          const num = cols[i]?.num === true;
+          const whole = num || cols[i]?.keep === true;
+          doc.font(bold ? 'b' : 'r').fontSize(size).fillColor(color);
+          let f = size;
+          while (whole && f > 5 && doc.widthOfString(c) > w) doc.fontSize((f -= 0.5));
+          doc.text(whole ? c : fit(c, w), x + 5, y + (rh - f) / 2 - 0.5, { width: w, align: num ? 'right' : 'left', lineBreak: false });
+          x += widths[i] ?? 40;
         });
-        doc.y = y + 18;
+        doc.y = y + rh;
       };
-      line(cols.map((c) => c.label), true, C.soft);
-      body.forEach((r, i) => { line(r, false, i % 2 ? C.zebra : null); });
+      const head = () => { line(cols.map((c) => c.label), true, C.soft, C.dark); };
+      const row = (cells: string[], bold: boolean, fill: string | null, color: string) => {
+        if (doc.y + rh > bottom()) {
+          ensure(rh * 2);
+          head();
+        }
+        line(cells, bold, fill, color);
+      };
+      head();
+      body.forEach((r, i) => { row(r, false, i % 2 ? C.zebra : null, o.dim?.(i) ? C.muted : C.ink); });
+      const foot = o.foot ?? [];
+      if (foot.length) {
+        doc.moveTo(M, doc.y).lineTo(M + W, doc.y).lineWidth(0.8).stroke(C.dark);
+        foot.forEach((r, i) => { row(r, true, i === foot.length - 1 ? C.soft : null, C.dark); });
+      }
       doc.y += 14;
     };
     const sold = s.cur.sales || 1;
     if (s.top.length) {
       table(
-        `Top ${String(s.top.length)} products`,
+        s.top.length === 1 ? 'Top product' : `Top ${String(s.top.length)} products`,
         [{ label: '#', w: 0.4 }, { label: 'Product', w: 4.2 }, { label: 'Sold', w: 1.5, num: true }, { label: 'Amount', w: 1.6, num: true }, { label: 'Share', w: 0.9, num: true }],
-        s.top.map((p, i) => [String(i + 1), p.name, `${p.qty.toLocaleString('en-IN')} ${p.unit.toLowerCase()}`, rupees(p.value), `${String(Math.round((p.value * 100) / sold))}%`]),
+        s.top.map((p, i) => [String(i + 1), p.name, `${p.qty.toLocaleString('en-IN')} ${p.unit.toLowerCase()}`, rupees(p.value), p.value > 0 && (p.value * 100) / sold < 0.5 ? '<1%' : `${String(Math.round((p.value * 100) / sold))}%`]),
       );
     }
     if (s.staff.length) {
       table(
         'Who billed',
         [{ label: 'Name', w: 4 }, { label: 'Bills', w: 1.2, num: true }, { label: 'Amount', w: 1.8, num: true }, { label: 'Average bill', w: 1.6, num: true }],
-        s.staff.map((x) => [x.name, x.bills.toLocaleString('en-IN'), rupees(x.value), rupees(x.bills ? Math.round(x.value / x.bills) : 0)]),
+        s.staff.map((x) => [x.name.trim() || '—', x.bills.toLocaleString('en-IN'), rupees(x.value), rupees(x.bills ? Math.round(x.value / x.bills) : 0)]),
       );
+    }
+
+    // Every bill like a sheet, then the sum down to net sales. A missing name, GSTIN or payment never moves a column.
+    const b = s.bills;
+    if (b.rows.length) {
+      const ist = (d: Date) => new Date(new Date(d).getTime() + IST);
+      const two = (n: number) => String(n).padStart(2, '0');
+      const when = (d: Date) => {
+        const x = ist(d);
+        return s.days === 1 ? `${two(x.getUTCHours())}:${two(x.getUTCMinutes())}` : `${two(x.getUTCDate())}/${two(x.getUTCMonth() + 1)}/${String(x.getUTCFullYear()).slice(2)}`;
+      };
+      const gstin = b.rows.some((r) => r.gstin?.trim());
+      const cols: Col[] = [
+        { label: '#', w: 0.6, num: true },
+        { label: 'Bill no.', w: 1.9, keep: true },
+        { label: s.days === 1 ? 'Time' : 'Date', w: 1.1, keep: true },
+        { label: 'Customer', w: gstin ? 2.8 : 3.8 },
+        ...(gstin ? [{ label: 'GSTIN', w: 2.1, keep: true }] : []),
+        { label: 'Items', w: 0.8, num: true },
+        { label: 'Paid by', w: 1.7 },
+        { label: 'Discount ₹', w: 1.4, num: true },
+        { label: 'GST ₹', w: 1.4, num: true },
+        { label: 'Total ₹', w: 1.8, num: true },
+        { label: 'Due ₹', w: 1.4, num: true },
+      ];
+      const dash = (p: number) => (p ? amt(p) : '—');
+      const paid = (r: BillRow) => {
+        if (r.status === 'cancelled') return 'Cancelled';
+        const m = [...new Set(r.modes)].map((k) => PAID[k] ?? k);
+        return m.length ? m.join(' + ') : r.due ? 'Udhaar' : '—';
+      };
+      const body = b.rows.map((r, i) => [
+        String(i + 1),
+        r.no,
+        when(r.at),
+        r.buyer?.trim() || r.name?.trim() || 'Walk-in',
+        ...(gstin ? [r.gstin?.trim() || '—'] : []),
+        String(r.items),
+        paid(r),
+        dash(r.discount),
+        amt(r.tax),
+        amt(r.total),
+        dash(r.due),
+      ]);
+      // Label in "Bill no.", a count in "Customer", sums under their own heads.
+      const foot = (label: string, count: string, v: Partial<Record<string, string>>) => cols.map((c, i) => (i === 1 ? label : i === 3 ? count : (v[c.label] ?? '')));
+      const sum = b.sum;
+      const rows = [foot('Total', `${sum.n.toLocaleString('en-IN')} bill${sum.n === 1 ? '' : 's'}`, { Items: sum.items.toLocaleString('en-IN'), 'Discount ₹': amt(sum.discount), 'GST ₹': amt(sum.tax), 'Total ₹': amt(sum.total), 'Due ₹': amt(sum.due) })];
+      if (s.cur.returnCount) {
+        rows.push(foot('Less returns', `${String(s.cur.returnCount)} return${s.cur.returnCount === 1 ? '' : 's'}`, { 'GST ₹': amt(s.cur.gst - sum.tax), 'Total ₹': amt(-s.cur.returns) }));
+        rows.push(foot('Net sales', '', { 'GST ₹': amt(s.cur.gst), 'Total ₹': amt(s.cur.net) }));
+      }
+      const cancelled = b.rows.filter((r) => r.status === 'cancelled').length;
+      layout = 'landscape';
+      doc.y = doc.page.height;
+      ensure(0);
+      table(`All bills · ${b.all.toLocaleString('en-IN')}`, cols, body, { size: 7, dim: (i) => b.rows[i]?.status === 'cancelled', foot: rows });
+      const notes = [
+        cancelled ? 'Cancelled bills are listed in grey and not added.' : '',
+        b.all > b.rows.length ? `First ${b.rows.length.toLocaleString('en-IN')} of ${b.all.toLocaleString('en-IN')} bills listed; the totals count every bill. Full list: Report centre → Sales register → Excel.` : '',
+        s.cur.returnCount ? 'A return counts on the day it came back, so net sales match the tiles on page 1.' : '',
+      ].filter(Boolean);
+      if (notes.length) {
+        doc.y -= 8;
+        ensure(14);
+        doc.font('r').fontSize(7.5).fillColor(C.muted).text(notes.join('  ·  '), M, doc.y, { width: W });
+      }
     }
   }
 
@@ -362,9 +478,10 @@ export function renderSummary(s: Summary, shop: ShopHead | null, logo: Buffer | 
   for (let i = 0; i < range.count; i++) {
     doc.switchToPage(range.start + i);
     const y = doc.page.height - M - 12;
-    doc.moveTo(M, y - 6).lineTo(M + W, y - 6).lineWidth(0.4).stroke(C.line);
-    doc.font('r').fontSize(7).fillColor(C.muted).text('Amounts include GST · cancelled bills left out · a return counts on the day it came back', M, y, { width: W * 0.62, lineBreak: false });
-    doc.text(`${made} · page ${String(i + 1)} of ${String(range.count)}`, M + W * 0.62, y, { width: W * 0.38, align: 'right', lineBreak: false });
+    const pw = doc.page.width - 2 * M;
+    doc.moveTo(M, y - 6).lineTo(M + pw, y - 6).lineWidth(0.4).stroke(C.line);
+    doc.font('r').fontSize(7).fillColor(C.muted).text('Amounts include GST · cancelled bills left out · a return counts on the day it came back', M, y, { width: pw * 0.62, lineBreak: false });
+    doc.text(`${made} · page ${String(i + 1)} of ${String(range.count)}`, M + pw * 0.62, y, { width: pw * 0.38, align: 'right', lineBreak: false });
   }
   doc.end();
   return done;

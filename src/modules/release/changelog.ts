@@ -12,6 +12,20 @@ export interface ReleaseNote {
 
 export const CHANGELOG: ReleaseNote[] = [
   {
+    version: '1.79.0',
+    date: '2026-12-20',
+    title: 'Check every imported row before it is saved; all bills in the sales PDF',
+    shop: [
+      'Products → Import Excel and Reports / Sales → Import old sales: after Check, every row of your file shows on screen, 20 a page. Fix a cell, add a row or take one out (Undo puts it back) — nothing is saved until you press Import, and Import waits until every row is fine. “Only rows to fix” shows just the red ones.',
+      'Old sales template: two more columns you can leave blank — HSN (the GST sales summary groups by it when you tick old sales) and Payment (Cash, UPI, Card, Credit, Cheque or Bank; GPay, PhonePe, udhaar are understood too).',
+      'Products → Quick entry: ⧉ at a row’s end adds another batch of the same product just below — no need to type the name, pack, company or GST again. Expiry stays month and year (like 08/28), as printed on the pack.',
+      'Reports → Sales summary PDF now ends with All bills, like a sheet: each bill’s number, date, customer, GSTIN (when any bill has one), items, how it was paid, discount, GST, total and due — then Total, less returns, and Net sales, the same as page 1. Cancelled bills are listed in grey and not added.',
+      'A missing customer, GSTIN, payment or address never breaks the paper: blanks show “—”, no name shows Walk-in, and a long business name goes on two lines instead of being cut.',
+    ],
+    admin: [],
+    api: [],
+  },
+  {
     version: '1.78.1',
     date: '2026-12-20',
     title: 'Excel import and export on a phone, old sales from Sales',

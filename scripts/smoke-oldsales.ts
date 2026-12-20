@@ -60,9 +60,9 @@ async function main() {
   const d2 = isoDay(-44);
   const month = d1.slice(0, 7);
   const good: Line[] = [
-    { date: indian(d1), bill: 'A-1', item: 'Dolo 650 Tablet', qty: '2', gst: '12', amount: '67.20' },
+    { date: indian(d1), bill: 'A-1', item: 'Dolo 650 Tablet', qty: '2', gst: '12', amount: '67.20', payment: 'GPay' },
     { date: indian(d1), bill: 'A-1', item: 'Vicks Vaporub 25 g', qty: '1', gst: '18%', amount: '165' },
-    { date: d2, bill: 'A-2', customer: 'Sen Clinic', gstin: '19aaaca1234b1z5', item: 'Azithral 500 Tablet', qty: '10', gst: '12', taxable: '1,050.00' },
+    { date: d2, bill: 'A-2', customer: 'Sen Clinic', gstin: '19aaaca1234b1z5', item: 'Azithral 500 Tablet', hsn: '3004', qty: '10', gst: '12', taxable: '1,050.00', payment: 'udhaar' },
     { date: indian(d2), bill: 'A-3', customer: 'Patil Medicals', gstin: '27AAACA1234B1Z5', item: 'Pan 40 Tablet', gst: '5', amount: '105', taxable: '100' },
   ];
   const send = (rows: Line[], dryRun: boolean, over: Record<string, unknown> = {}, who = owner) => who.post('/old-sales/import', { clientRequestId: randomUUID(), dryRun, fileName: 'marg-sales.xlsx', rows, ...over });
@@ -86,15 +86,17 @@ async function main() {
     { date: indian(d1), bill: 'B-4', item: 'X', gstin: '19ABC', gst: '12' },
     { date: '15/06/2017', bill: 'B-5', item: 'X', gst: '12', amount: '10' },
     { date: indian(d1), bill: 'B-6', item: 'X', gst: '12', amount: '100', taxable: '120' },
+    { date: indian(d1), bill: 'B-7', item: 'X', gst: '12', amount: '10', hsn: '30A', payment: 'barter' },
   ];
   const chk = data<Out>(await send([...good, ...bad], true));
   const errs = (row: number) => chk.errors.find((e) => e.row === row)?.errors ?? [];
-  check('4 good rows, 6 rows with problems, row numbers as in the file', chk.summary.rows === 4 && chk.errors.map((e) => e.row).join(',') === '5,6,7,8,9,10', JSON.stringify(chk.errors));
+  check('4 good rows, 7 rows with problems, row numbers as in the file', chk.summary.rows === 4 && chk.errors.map((e) => e.row).join(',') === '5,6,7,8,9,10,11', JSON.stringify(chk.errors));
   check('31 Feb and a day after today → the date problem', errs(5)[0]?.startsWith('Date “31/02/2026”') === true && errs(6)[0]?.startsWith('Date “') === true);
   check('no bill, no product, GST 7%, a minus amount → four problems on one row', errs(7).length === 4 && errs(7).includes('Bill no. is needed') && errs(7).includes('Product is needed') && errs(7).some((e) => e.startsWith('GST % “7”')) && errs(7).includes('A minus amount: leave returns out of this file'), JSON.stringify(errs(7)));
   check('a bad GSTIN, no amount → both named', errs(8).some((e) => e.startsWith('GSTIN “19ABC”')) && errs(8).includes('Amount is needed (with GST, or before GST)'), JSON.stringify(errs(8)));
   check('before GST came in (1 July 2017) → the date problem', errs(9)[0]?.startsWith('Date “15/06/2017”') === true);
   check('with GST less than before GST → named', errs(10).includes('Amount with GST is less than the amount before GST'), JSON.stringify(errs(10)));
+  check('HSN “30A” and Payment “barter” → both named', errs(11).length === 2 && errs(11)[0] === 'HSN “30A”: 4, 6 or 8 digits, like 3004' && errs(11)[1] === 'Payment “barter”: write Cash, UPI, Card, Credit, Cheque or Bank', JSON.stringify(errs(11)));
   const notSaved = data<Out>(await send([...good, ...bad], false));
   check('Save with problems left → not saved, nothing written', !notSaved.saved && (await OldSaleModel.countDocuments({ shopId: shop1 })) === 0);
   owner.lang = 'hi';
@@ -116,6 +118,7 @@ async function main() {
   const a2 = lines.find((l) => l.billNumber === 'A-2');
   const a3 = lines.find((l) => l.billNumber === 'A-3');
   check('A-2 (West Bengal GSTIN, in capitals): ₹63 CGST + ₹63 SGST', a2?.buyerGstin === '19AAACA1234B1Z5' && a2.cgst === 6300 && a2.sgst === 6300 && a2.igst === 0 && a2.quantity === 10, JSON.stringify(a2));
+  check('HSN and payment kept, payment in one word: A-2 3004 · Credit; A-1 Dolo UPI; none → empty', a2?.hsnCode === '3004' && a2.paymentMode === 'Credit' && lines.find((l) => l.item.startsWith('Dolo'))?.paymentMode === 'UPI' && a3?.hsnCode === '' && a3.paymentMode === '', JSON.stringify(lines.map((l) => [l.hsnCode, l.paymentMode])));
   check('A-3 (Maharashtra GSTIN): ₹5 IGST', a3?.igst === 500 && a3.cgst === 0 && a3.sgst === 0, JSON.stringify(a3));
   const dup = data<Out>(await send(good, true));
   check('the same bills in another file → “already imported”, row by row', dup.errors.length === 4 && dup.errors[0]?.errors[0] === `Bill A-1 of ${d1} is already imported`, JSON.stringify(dup.errors[0]));
@@ -135,13 +138,13 @@ async function main() {
   const imp = reg.rows.filter((r) => r.status === 'Imported');
   check('sales register: 3 Imported bills beside the 2 of MedBox24; total ₹1,513.20 + ₹90', imp.length === 3 && reg.rows.length === 5 && reg.total?.total === 151_320 + 9000 && imp.find((r) => r.bill === 'A-1')?.items === 2 && imp.find((r) => r.bill === 'A-2')?.customer === 'Sen Clinic', JSON.stringify(reg.rows));
   const old = data<Report>(await owner.get(`/reports/r/old-sales?${range}`));
-  check('Imported sales report: 4 lines, ₹1,513.20', old.count === 4 && old.total?.total === 151_320 && old.total.tax === 16_337, JSON.stringify(old.total));
+  check('Imported sales report: 4 lines, ₹1,513.20; HSN and payment columns (— when not given)', old.count === 4 && old.total?.total === 151_320 && old.total.tax === 16_337 && old.rows.some((r) => r.bill === 'A-2' && r.hsn === '3004' && r.pay === 'Credit') && old.rows.some((r) => r.bill === 'A-3' && r.hsn === '—' && r.pay === '—'), JSON.stringify(old.rows));
   const g0 = data<Gst>(await owner.get(`/reports/gst?month=${month}`));
   check(`GST ${month} without the tick: nothing counted, 4 imported lines offered`, g0.outTax === 0 && g0.b2b.length === 0 && !g0.imported.included && g0.imported.lines === 4, JSON.stringify({ o: g0.outTax, i: g0.imported }));
   const g1 = data<Gst>(await owner.get(`/reports/gst?month=${month}&imported=1`));
   check('with the tick: ₹163.37 GST on ₹1,349.83, two B2B bills marked imported (A-3 as IGST)', g1.outTax === 16_337 && g1.salesTaxable === 134_983 && g1.b2b.length === 2 && g1.b2b.every((b) => b.imported) && g1.b2b.find((b) => b.billNumber === 'A-3')?.igst === 500, JSON.stringify(g1.b2b));
   const gs = data<Report>(await owner.get(`/reports/r/gst-sales?from=${month}-01&to=${d2}&imported=1`));
-  check('GST sales summary with the tick: rate rows with no HSN (—) add to ₹1,349.83', gs.total?.taxable === 134_983 && gs.rows.every((r) => r.hsn === '—'), JSON.stringify(gs.rows));
+  check('GST sales summary with the tick: A-2 under HSN 3004 (₹1,050), the rest by rate with no HSN (—), ₹1,349.83 in all', gs.total?.taxable === 134_983 && gs.rows.some((r) => r.hsn === '3004' && r.rate === 12 && r.taxable === 105_000) && gs.rows.filter((r) => r.hsn !== '3004').every((r) => r.hsn === '—'), JSON.stringify(gs.rows));
   check('…without it: empty', data<Report>(await owner.get(`/reports/r/gst-sales?from=${month}-01&to=${d2}`)).count === 0);
   const an = data<{ trend: { day: string; sales: number; imported: number }[] }>(await owner.get(`/reports/analytics?tab=sales&${range}`));
   check('sales chart: ₹1,513.20 imported beside ₹90 of MedBox24, apart', an.trend.reduce((x, d) => x + d.imported, 0) === 151_320 && an.trend.reduce((x, d) => x + d.sales, 0) === 9000, JSON.stringify(an.trend.filter((d) => d.imported)));

@@ -15,7 +15,7 @@ import type { Actor } from '../user/actor';
 import { OldSaleImportModel, OldSaleModel } from './old-sale.model';
 
 const cell = z.union([z.string().max(200), z.number()]).optional().transform((v) => (v === undefined ? '' : String(v).trim().replace(/\s+/g, ' ')));
-const rowSchema = z.object({ date: cell, bill: cell, customer: cell, gstin: cell, item: cell, qty: cell, gst: cell, amount: cell, taxable: cell }).strict();
+const rowSchema = z.object({ date: cell, bill: cell, customer: cell, gstin: cell, item: cell, hsn: cell, qty: cell, gst: cell, amount: cell, taxable: cell, payment: cell }).strict();
 export const oldSalesImportSchema = z
   .object({
     clientRequestId,
@@ -50,6 +50,17 @@ export function parseDay(v: string, now = new Date()): Date | null {
   return new Date(utc + 12 * 60 * 60 * 1000 - IST);
 }
 
+/** Old registers write the mode many ways; the report shows one of these. */
+const PAY: [RegExp, string][] = [
+  [/^(cash|nagad)$/, 'Cash'],
+  [/^(upi|gpay|google pay|phonepe|phone pe|paytm|bhim)$/, 'UPI'],
+  [/^(card|debit card|credit card|pos|swipe)$/, 'Card'],
+  [/^(credit|udhaar|udhar|due|on credit|khata)$/, 'Credit'],
+  [/^(cheque|check|chq)$/, 'Cheque'],
+  [/^(bank|neft|rtgs|imps|bank transfer)$/, 'Bank'],
+];
+export const payOf = (v: string) => PAY.find(([re]) => re.test(v.toLowerCase()))?.[1] ?? null;
+
 /** "1,234.50", "₹30", "-12" → paise (sign kept); anything else null. */
 function money(v: string): number | null {
   const s = v.replace(/[₹,\s]/g, '').replace(/^Rs\.?/i, '');
@@ -57,7 +68,7 @@ function money(v: string): number | null {
   return Math.round(Number(s) * 100);
 }
 
-type Line = { billNumber: string; billDate: Date; customerName: string; buyerGstin: string; item: string; quantity: number | null; gstRate: number; taxable: number; cgst: number; sgst: number; igst: number; total: number };
+type Line = { billNumber: string; billDate: Date; customerName: string; buyerGstin: string; item: string; hsnCode: string; paymentMode: string; quantity: number | null; gstRate: number; taxable: number; cgst: number; sgst: number; igst: number; total: number };
 type Checked = { row: number; errors: string[]; line: Line | null };
 
 function check(r: Row, i: number, shopState: string, now: Date): Checked {
@@ -68,6 +79,10 @@ function check(r: Row, i: number, shopState: string, now: Date): Checked {
   if (!r.bill) errors.push('Bill no. is needed');
   else if (r.bill.length > 40) errors.push('Bill no. is at most 40 characters');
   if (!r.item) errors.push('Product is needed');
+  const hsnCode = r.hsn.replace(/\s/g, '');
+  if (hsnCode && !(/^\d+$/.test(hsnCode) && [4, 6, 8].includes(hsnCode.length))) errors.push(`HSN “${r.hsn}”: 4, 6 or 8 digits, like 3004`);
+  const paymentMode = r.payment ? payOf(r.payment) : '';
+  if (paymentMode === null) errors.push(`Payment “${r.payment}”: write Cash, UPI, Card, Credit, Cheque or Bank`);
   const gstin = r.gstin.toUpperCase();
   if (gstin && !GSTIN_RE.test(gstin)) errors.push(`GSTIN “${r.gstin}” looks wrong — 15 characters, like 19ABCDE1234F1Z5`);
   const gstRate = Number(r.gst.replace(/%$/, '').trim());
@@ -100,7 +115,7 @@ function check(r: Row, i: number, shopState: string, now: Date): Checked {
   return {
     row: i + 1,
     errors: [],
-    line: { billNumber: r.bill, billDate, customerName: r.customer.slice(0, 80), buyerGstin: gstin, item: r.item.slice(0, 120), quantity, gstRate: rate, taxable, cgst: inter ? 0 : half, sgst: inter ? 0 : tax - half, igst: inter ? tax : 0, total },
+    line: { billNumber: r.bill, billDate, customerName: r.customer.slice(0, 80), buyerGstin: gstin, item: r.item.slice(0, 120), hsnCode, paymentMode: paymentMode ?? '', quantity, gstRate: rate, taxable, cgst: inter ? 0 : half, sgst: inter ? 0 : tax - half, igst: inter ? tax : 0, total },
   };
 }
 
@@ -192,7 +207,7 @@ export async function removeImport(t: TenantContext, actor: Actor, id: string, i
 export const oldSalesIn = (shopId: Types.ObjectId | { $in: Types.ObjectId[] }, from: Date, to: Date) => ({ shopId, billDate: { $gte: from, $lt: new Date(to.getTime() + DAY) } });
 
 export const OLD_COLUMNS: [string, number][] = [
-  ['Date', 14], ['Bill no.', 14], ['Customer', 24], ['Customer GSTIN', 20], ['Product', 34], ['Qty', 8], ['GST %', 8], ['Amount with GST', 16], ['Amount before GST', 18],
+  ['Date', 14], ['Bill no.', 14], ['Customer', 24], ['Customer GSTIN', 20], ['Product', 34], ['HSN', 10], ['Qty', 8], ['GST %', 8], ['Amount with GST', 16], ['Amount before GST', 18], ['Payment', 12],
 ];
 const HOW_TO: [string, string, string][] = [
   ['Date', 'Yes', 'The bill date, like 03/04/2026 (day/month/year).'],
@@ -200,24 +215,29 @@ const HOW_TO: [string, string, string][] = [
   ['Customer', 'No', 'The customer or shop name. Empty = walk-in.'],
   ['Customer GSTIN', 'No', 'Only for a business buyer with GST. It shows in the B2B part of the GST report.'],
   ['Product', 'Yes', 'The medicine or item name, as on the bill.'],
+  ['HSN', 'No', 'The HSN code, 4, 6 or 8 digits (medicines are mostly 3004). With it, the GST report’s HSN summary shows these sales under their code.'],
   ['Qty', 'No', 'How many were sold on that line.'],
   ['GST %', 'Yes', '0, 5, 12, 18 or 28.'],
   ['Amount with GST', 'One of the two', 'The line total the customer paid, GST included.'],
   ['Amount before GST', 'One of the two', 'The taxable value. With both amounts, GST = the difference.'],
+  ['Payment', 'No', 'Cash, UPI, Card, Credit (udhaar), Cheque or Bank. Shown in the Imported sales report.'],
   ['', '', ''],
   ['Note', '', 'Old sales are for reports only: they never change stock, the cash drawer, day close or your MedBox24 bill numbers.'],
   ['Note', '', 'Leave out returns and cancelled bills. The GST report counts imported sales only when you tick “Include imported sales”.'],
 ];
 
+// Grey header = may stay empty; green = needed (one of the two amounts).
+const OPTIONAL = ['Customer', 'Customer GSTIN', 'HSN', 'Qty', 'Payment'];
+
 export async function oldSalesTemplate(now = new Date()): Promise<Buffer> {
-  const head = OLD_COLUMNS.map(([value]) => ({ value, fontWeight: 'bold' as const, backgroundColor: value === 'Customer' || value === 'Customer GSTIN' || value === 'Qty' ? '#E7E7E7' : '#8FD3A8' }));
+  const head = OLD_COLUMNS.map(([value]) => ({ value, fontWeight: 'bold' as const, backgroundColor: OPTIONAL.includes(value) ? '#E7E7E7' : '#8FD3A8' }));
   const columns = OLD_COLUMNS.map(([, width]) => ({ width }));
   const text = (value: string) => ({ value, type: String, format: '@' });
   const d = (back: number) => { const x = new Date(now.getTime() - back * DAY + IST); return `${String(x.getUTCDate()).padStart(2, '0')}/${String(x.getUTCMonth() + 1).padStart(2, '0')}/${String(x.getUTCFullYear())}`; };
   const sample = [
-    [d(40), 'A-1021', '', '', 'Dolo 650 Tablet', '2', '12', '67.20', ''],
-    [d(40), 'A-1021', '', '', 'Vicks Vaporub 25 g', '1', '18', '165.00', ''],
-    [d(39), 'A-1022', 'Sen Clinic', '19AAACA1234B1Z5', 'Azithral 500 Tablet', '10', '12', '', '1050.00'],
+    [d(40), 'A-1021', '', '', 'Dolo 650 Tablet', '3004', '2', '12', '67.20', '', 'Cash'],
+    [d(40), 'A-1021', '', '', 'Vicks Vaporub 25 g', '3004', '1', '18', '165.00', '', 'Cash'],
+    [d(39), 'A-1022', 'Sen Clinic', '19AAACA1234B1Z5', 'Azithral 500 Tablet', '3004', '10', '12', '', '1050.00', 'Credit'],
   ].map((r) => r.map(text));
   const bold = (value: string) => ({ value, fontWeight: 'bold' as const });
   return writeXlsxFile([

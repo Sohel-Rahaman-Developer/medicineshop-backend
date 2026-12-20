@@ -151,10 +151,10 @@ const REPORTS: Report[] = [
     name: 'Imported sales (old software)',
     range: 'range',
     note: 'Sales brought in from your old software, line by line. Reports only: no stock, drawer or bill numbers were changed.',
-    cols: [c('date', 'Date', 'date'), c('bill', 'Bill'), c('customer', 'Customer'), c('gstin', 'GSTIN'), c('item', 'Product'), c('qty', 'Qty', 'num'), c('rate', 'GST %', 'pct'), c('taxable', 'Taxable', 'money'), c('tax', 'GST', 'money'), c('total', 'Total', 'money')],
+    cols: [c('date', 'Date', 'date'), c('bill', 'Bill'), c('customer', 'Customer'), c('gstin', 'GSTIN'), c('item', 'Product'), c('hsn', 'HSN'), c('qty', 'Qty', 'num'), c('rate', 'GST %', 'pct'), c('taxable', 'Taxable', 'money'), c('tax', 'GST', 'money'), c('total', 'Total', 'money'), c('pay', 'Payment')],
     rows: async (t, p) => {
       const lines = await OldSaleModel.find({ shopId: t.shopId, billDate: inRange(p) }).sort({ billDate: -1, billNumber: 1 }).limit(MAX).lean();
-      const rows = lines.map((x) => ({ date: istIsoDay(x.billDate), bill: x.billNumber, customer: x.customerName || 'Walk-in', gstin: x.buyerGstin || '—', item: x.item, qty: x.quantity ?? null, rate: x.gstRate, taxable: x.taxable, tax: x.cgst + x.sgst + x.igst, total: x.total }));
+      const rows = lines.map((x) => ({ date: istIsoDay(x.billDate), bill: x.billNumber, customer: x.customerName || 'Walk-in', gstin: x.buyerGstin || '—', item: x.item, hsn: x.hsnCode || '—', qty: x.quantity ?? null, rate: x.gstRate, taxable: x.taxable, tax: x.cgst + x.sgst + x.igst, total: x.total, pay: x.paymentMode || '—' }));
       return totalRow(rows, { date: 'Total', rate: null, qty: null }, ['taxable', 'tax', 'total']);
     },
   },
@@ -516,8 +516,8 @@ export async function gstSales(t: TenantContext, p: Params) {
     SaleModel.aggregate<TaxAgg>([{ $match: { shopId: sid, billDate: inRange(p), ...live } }, { $unwind: '$lines' }, { $group: { _id: key, taxable: { $sum: '$lines.taxableAmount' }, cgst: { $sum: '$lines.cgst' }, sgst: { $sum: '$lines.sgst' }, igst: { $sum: '$lines.igst' } } }]),
     SaleReturnModel.aggregate<TaxAgg>([{ $match: { shopId: sid, returnDate: inRange(p) } }, { $unwind: '$lines' }, { $group: { _id: key, taxable: { $sum: '$lines.taxable' }, cgst: { $sum: '$lines.cgst' }, sgst: { $sum: '$lines.sgst' }, igst: { $sum: '$lines.igst' } } }]),
     transfersOut(t, p),
-    // Imported lines carry no HSN: they add up under their rate alone.
-    p.imported ? OldSaleModel.aggregate<TaxAgg>([{ $match: { shopId: sid, billDate: inRange(p) } }, { $group: { _id: { hsn: '', rate: '$gstRate' }, taxable: { $sum: '$taxable' }, cgst: { $sum: '$cgst' }, sgst: { $sum: '$sgst' }, igst: { $sum: '$igst' } } }]) : Promise.resolve([]),
+    // Imported lines add up under their HSN when the file had one, else under their rate alone.
+    p.imported ? OldSaleModel.aggregate<TaxAgg>([{ $match: { shopId: sid, billDate: inRange(p) } }, { $group: { _id: { hsn: '$hsnCode', rate: '$gstRate' }, taxable: { $sum: '$taxable' }, cgst: { $sum: '$cgst' }, sgst: { $sum: '$sgst' }, igst: { $sum: '$igst' } } }]) : Promise.resolve([]),
   ]);
   const m = new Map<string, { hsn: string; rate: number; taxable: number; cgst: number; sgst: number; igst: number }>();
   const add = (x: (typeof s)[number], sign: number) => {

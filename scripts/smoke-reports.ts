@@ -168,6 +168,9 @@ async function main() {
   check(`…gross profit = the P&L (${rupees(P.gross)}); GST collected ₹8.48; 1 return`, st.includes(rupees(P.gross)) && st.includes('₹8.48') && st.includes('1 return') && st.includes('margin on sales before GST'), st.slice(0, 900));
   check('…discount given ₹3.00; paid all in cash; Dolo tops with 45 tablet; who billed', st.includes('Discount given ₹3.00') && st.includes('Cash') && st.includes('100%') && st.includes('Dolo 650 Tablet') && st.includes('45 tablet') && st.includes('Who billed'), st.slice(0, 1400));
   check('…nothing the day before to compare', st.includes('Nothing the day before'), st.slice(0, 900));
+  const tail = st.slice(st.indexOf('All bills'));
+  check('…ends with every bill like a sheet: 3 rows, the B2B buyer with GSTIN, walk-ins “—”', st.includes('All bills · 3') && tail.includes('GSTIN') && tail.includes('Apollo Clinic') && tail.includes('19AAACA1234B1Z5') && tail.includes('Walk-in') && tail.includes('Total ₹'), tail.slice(0, 900));
+  check('…then Total 3 bills ₹137.00 (discount 3.00) − returns 30.00 = net sales 107.00, GST 8.48 = the tiles', /Total 3 bills .*3\.00 .*137\.00/.test(tail) && /Less returns 1 return .*−30\.00/.test(tail) && /Net sales 8\.48 107\.00/.test(tail), tail.slice(-700));
   const three = await text(await owner.raw('GET', `/reports/summary/pdf?from=${isoDay(-2)}&to=${isoDay()}`));
   check('3 days → by the day, a range title, “3 days”', three.includes('Sales by day') && three.includes(`– ${day0}`) && three.includes('3 days') && three.includes('Nothing the 3 days before'), three.slice(0, 500));
   check('100 days → by the month', (await text(await owner.raw('GET', `/reports/summary/pdf?from=${isoDay(-99)}&to=${isoDay()}`))).includes('Sales by month'));
@@ -184,6 +187,11 @@ async function main() {
   await SaleModel.updateOne({ shopId: shop1, _id: data<{ id: string }>(cH1).id }, { $set: { billDate: new Date(Date.now() - DAY) } });
   const moved = await text(await owner.raw('GET', `/reports/summary/pdf?${range}`));
   check('…against the day before: ▲ 14% on net sales, was ₹50.00', moved.includes('₹57.00') && moved.includes('▲ 14% vs the day before') && moved.includes('Was ₹50.00'), moved.slice(0, 1200));
+  // A cancelled bill stays on the list, in grey, and leaves the total.
+  await SaleModel.updateOne({ shopId: shop1, _id: data<{ id: string }>(b).id }, { $set: { status: 'cancelled' } });
+  const gone = await text(await owner.raw('GET', `/reports/summary/pdf?${range}`));
+  const gt = gone.slice(gone.indexOf('All bills'));
+  check('…a cancelled bill: listed as “Cancelled”, Total 1 bill 60.00, said under the table', gone.includes('All bills · 2') && gt.includes('Cancelled') && /Total 1 bill .*60\.00/.test(gt) && gt.includes('Cancelled bills are listed in grey and not added'), gt.slice(0, 900));
 
   await h.close();
   finish();

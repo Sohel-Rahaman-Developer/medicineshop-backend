@@ -1179,6 +1179,8 @@
   "Product is needed": "Product தேவை",
   "GSTIN “{gstin}” looks wrong — 15 characters, like 19ABCDE1234F1Z5": "GSTIN “{gstin}” தவறாகத் தெரிகிறது — 15 எழுத்துகள், உதா. 19ABCDE1234F1Z5",
   "GST % “{gst}”: write 0, 5, 12, 18 or 28": "GST % “{gst}”: 0, 5, 12, 18 அல்லது 28 எழுதவும்",
+  "HSN “{hsn}”: 4, 6 or 8 digits, like 3004": "HSN “{hsn}”: 4, 6 அல்லது 8 இலக்கங்கள் எழுதவும், உதா. 3004",
+  "Payment “{payment}”: write Cash, UPI, Card, Credit, Cheque or Bank": "Payment “{payment}”: Cash, UPI, Card, Credit, Cheque அல்லது Bank எழுதவும்",
   "Qty “{qty}” is not a number above 0": "அளவு “{qty}” 0-க்கு மேல் உள்ள எண் அல்ல",
   "Amount “{amount}” is not a rupee amount": "தொகை “{amount}” ரூபாய் தொகை அல்ல",
   "Amount before GST “{taxable}” is not a rupee amount": "GST-க்கு முந்தைய தொகை “{taxable}” ரூபாய் தொகை அல்ல",

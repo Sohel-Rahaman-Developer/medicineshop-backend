@@ -1179,6 +1179,8 @@
   "Product is needed": "प्रोडक्ट ज़रूरी है",
   "GSTIN “{gstin}” looks wrong — 15 characters, like 19ABCDE1234F1Z5": "GSTIN “{gstin}” ग़लत लगता है — 15 अक्षर, जैसे 19ABCDE1234F1Z5",
   "GST % “{gst}”: write 0, 5, 12, 18 or 28": "GST % “{gst}”: 0, 5, 12, 18 या 28 लिखें",
+  "HSN “{hsn}”: 4, 6 or 8 digits, like 3004": "HSN “{hsn}”: 4, 6 या 8 अंक लिखें, जैसे 3004",
+  "Payment “{payment}”: write Cash, UPI, Card, Credit, Cheque or Bank": "Payment “{payment}”: Cash, UPI, Card, Credit, Cheque या Bank लिखें",
   "Qty “{qty}” is not a number above 0": "मात्रा “{qty}” 0 से बड़ी संख्या नहीं है",
   "Amount “{amount}” is not a rupee amount": "रकम “{amount}” रुपये की रकम नहीं है",
   "Amount before GST “{taxable}” is not a rupee amount": "GST से पहले की रकम “{taxable}” रुपये की रकम नहीं है",
