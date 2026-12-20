@@ -96,6 +96,23 @@ async function main() {
   const { BatchModel } = await import('../src/modules/stock/batch.model.js');
   const soon = await BatchModel.countDocuments({ shopId, quantity: { $gt: 0 }, expiryDate: { $gt: now, $lt: new Date(now.getTime() + 45 * 86_400_000) } });
   check('stock that expires soon, for the expiry screens', soon >= 2, String(soon));
+  // Every rebuild day for 3 years: no two planned purchases share an invoice number (last 4 digits), or one is skipped as "already entered".
+  const { dayPlan, HISTORY_DAYS } = await import('../src/modules/demo/demo.fill.js');
+  const clash: string[] = [];
+  for (let k = 0; k < 3 * 365 && clash.length < 3; k++) {
+    const today = new Date(istDayStart(now).getTime() + k * DAYMS);
+    const seen = new Set<string>();
+    for (let ago = HISTORY_DAYS; ago >= 0; ago--) {
+      const d = new Date(today.getTime() - ago * DAYMS);
+      for (const e of dayPlan(d, today)) {
+        if (e.kind !== 'purchase') continue;
+        const no = String(e.seq).slice(-4);
+        if (seen.has(no)) clash.push(`${today.toISOString().slice(0, 10)}: ${no}`);
+        seen.add(no);
+      }
+    }
+  }
+  check('every planned demo purchase has its own invoice number, any day for 3 years', clash.length === 0, clash.join(', '));
   check('customers with udhaar to collect', (await CustomerModel.countDocuments({ shopId, creditBalance: { $gt: 0 } })) > 0);
   const { OldUdhaarModel } = await import('../src/modules/customers/customer.model.js');
   check('old khata udhaar brought in for 3 customers', (await OldUdhaarModel.countDocuments({ shopId, amount: { $gt: 0 } })) === 3);

@@ -104,7 +104,8 @@ export function dayPlan(dayStart: Date, today: Date): Event[] {
     const lines = [...new Set(Array.from({ length: 6 }, () => Math.floor(r() * RESTOCK.length)))];
     out.push({ at: 11.5 * HOUR, kind: 'purchase', supplier: Math.floor(n / 5) % 3, lines, pay: (['full', 'part', 'credit'] as const)[n % 3] ?? 'credit', seq: n });
   }
-  if (ago === 10) out.push({ at: 12.4 * HOUR, kind: 'purchase', supplier: 1, lines: SHORT_DATED.map((_, i) => i), pay: 'credit', seq: n + 50_000, short: true });
+  // Invoice and batch numbers keep the last 4 digits: +5000 never lands on the same day's restock (+50000 did, 20797 → 0797).
+  if (ago === 10) out.push({ at: 12.4 * HOUR, kind: 'purchase', supplier: 1, lines: SHORT_DATED.map((_, i) => i), pay: 'credit', seq: n + 5_000, short: true });
   // New stock at a higher sell price, so the counter and the product history show a price change.
   if (ago === 12) out.push({ at: 11.8 * HOUR, kind: 'purchase', supplier: 2, lines: RESTOCK.flatMap(([p], i) => (p in NEW_SELL ? [i] : [])), pay: 'full', seq: 99_912 });
   if (dom === 1) {

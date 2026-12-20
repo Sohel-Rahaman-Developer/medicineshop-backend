@@ -12,6 +12,17 @@ export interface ReleaseNote {
 
 export const CHANGELOG: ReleaseNote[] = [
   {
+    version: '1.78.1',
+    date: '2026-12-20',
+    title: 'Excel import and export on a phone, old sales from Sales',
+    shop: [
+      'Products → Import Excel and Export now show on a phone and a tablet too, not only on a computer. The Guide inside Import works there as well.',
+      'Stock movements → Export shows on a phone too.', 'Sales → Import old sales: bring the sales register from your old software, with the Excel template, right from the Sales screen (it was only in Report centre). For reports only; stock and bill numbers don’t change.',
+    ],
+    admin: [],
+    api: [],
+  },
+  {
     version: '1.78.0',
     date: '2026-12-19',
     title: 'For wholesalers: buyer’s drug licence, old sales, easier racks',
