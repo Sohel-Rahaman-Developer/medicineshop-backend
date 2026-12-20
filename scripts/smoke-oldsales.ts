@@ -20,7 +20,7 @@ const isoDay = (offset = 0) => new Date(Date.now() + IST + offset * DAY).toISOSt
 const indian = (iso: string) => iso.split('-').reverse().join('/');
 
 type Line = Record<string, string>;
-interface Out { saved: boolean; importId: string | null; summary: { rows: number; bills: number; taxable: number; tax: number; total: number }; errors: { row: number; errors: string[] }[] }
+interface Out { saved: boolean; importId: string | null; summary: { rows: number; bills: number; taxable: number; tax: number; total: number }; errors: { row: number; errors: string[]; bad: string[][] }[] }
 type Row = Record<string, string | number | null>;
 interface Report { rows: Row[]; total: Row | null; count: number }
 interface Gst { outTax: number; salesTaxable: number; sales: { hsn: string; rate: number; taxable: number }[]; b2b: { billNumber: string; gstin: string; taxable: number; cgst: number; sgst: number; igst: number; imported?: boolean }[]; imported: { included: boolean; lines: number } }
@@ -93,6 +93,8 @@ async function main() {
   check('4 good rows, 7 rows with problems, row numbers as in the file', chk.summary.rows === 4 && chk.errors.map((e) => e.row).join(',') === '5,6,7,8,9,10,11', JSON.stringify(chk.errors));
   check('31 Feb and a day after today → the date problem', errs(5)[0]?.startsWith('Date “31/02/2026”') === true && errs(6)[0]?.startsWith('Date “') === true);
   check('no bill, no product, GST 7%, a minus amount → four problems on one row', errs(7).length === 4 && errs(7).includes('Bill no. is needed') && errs(7).includes('Product is needed') && errs(7).some((e) => e.startsWith('GST % “7”')) && errs(7).includes('A minus amount: leave returns out of this file'), JSON.stringify(errs(7)));
+  const r7 = chk.errors.find((e) => e.row === 7);
+  check('…each problem names its columns, same order: bill, item, gst, amount', r7?.bad.map((b) => b.join('+')).join() === 'bill,item,gst,amount', JSON.stringify(r7?.bad));
   check('a bad GSTIN, no amount → both named', errs(8).some((e) => e.startsWith('GSTIN “19ABC”')) && errs(8).includes('Amount is needed (with GST, or before GST)'), JSON.stringify(errs(8)));
   check('before GST came in (1 July 2017) → the date problem', errs(9)[0]?.startsWith('Date “15/06/2017”') === true);
   check('with GST less than before GST → named', errs(10).includes('Amount with GST is less than the amount before GST'), JSON.stringify(errs(10)));
@@ -104,6 +106,7 @@ async function main() {
   owner.lang = 'hi';
   const hi = data<Out>(await send([bad[2] ?? {}], true));
   check('hi: the row problems in Hindi', hi.errors[0]?.errors.includes('बिल नंबर ज़रूरी है') === true, JSON.stringify(hi.errors));
+  check('hi: the columns stay as keys (the screen marks the same boxes in any language)', hi.errors[0]?.bad.some((b) => b.join() === 'bill') === true && hi.errors[0].bad.length === hi.errors[0].errors.length, JSON.stringify(hi.errors[0]?.bad));
   owner.lang = undefined;
 
   section('3. Save: GST worked out per line, B2B in or out of the state');

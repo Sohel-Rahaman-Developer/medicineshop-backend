@@ -81,6 +81,7 @@ interface Plan {
   stock: { batchNumber: string; expiry: Date; quantity: number; mrp: number; minPrice: number | null; purchaseRate: number; rack: string } | null;
   quantityLabel: string;
   errors: string[];
+  bad: string[][];
   warnings: string[];
 }
 
@@ -101,14 +102,20 @@ async function plan(t: TenantContext, rows: Row[], session?: ClientSession): Pro
   return rows.map((r, i) => {
     const errors: string[] = [];
     const warnings: string[] = [];
-    if (!r.name) errors.push('Product name is missing');
+    // The columns each problem is about, in the same order: the screen marks them in any language.
+    const bad: string[][] = [];
+    const fail = (keys: string[], text: string) => {
+      errors.push(text);
+      bad.push(keys);
+    };
+    if (!r.name) fail(['name'], 'Product name is missing');
     const known = byName.get(r.name.toLowerCase());
-    if (known && !known.isActive) errors.push(`${known.name} is deactivated`);
+    if (known && !known.isActive) fail(['name'], `${known.name} is deactivated`);
 
     let units: UnitsInput | null = null;
     let draft: Record<string, unknown> | undefined;
     const no = /^(n|no|false|0|none|never)$/i.test(r.hasExpiry);
-    if (r.hasExpiry && !no && !/^(y|yes|true|1)$/i.test(r.hasExpiry)) errors.push('Has expiry is Yes or No');
+    if (r.hasExpiry && !no && !/^(y|yes|true|1)$/i.test(r.hasExpiry)) fail(['hasExpiry'], 'Has expiry is Yes or No');
     let scheduleOf = known?.scheduleType ?? 'OTC';
     let gstOf = known?.gstRate ?? defaultGst;
     const noExpiry = known ? known.noExpiry : no;
@@ -117,32 +124,32 @@ async function plan(t: TenantContext, rows: Row[], session?: ClientSession): Pro
       const pack = r.pack ? Number(r.pack) : 1;
       const base = r.baseUnit.toUpperCase() || (pack === 1 ? sale : '');
       if (!r.saleUnit && !r.baseUnit) warnings.push('New product sold as single PIECE — check its units after import');
-      if (!Number.isInteger(pack) || pack < 1) errors.push('Units per sale unit must be a whole number');
-      else if (!base) errors.push('Base unit is needed when one sale unit holds more than one (e.g. TABLET)');
-      else if (!ALL_UNITS.includes(sale) || !ALL_UNITS.includes(base)) errors.push(`Unknown unit — use one of ${ALL_UNITS.join(', ')}`);
+      if (!Number.isInteger(pack) || pack < 1) fail(['pack'], 'Units per sale unit must be a whole number');
+      else if (!base) fail(['baseUnit'], 'Base unit is needed when one sale unit holds more than one (e.g. TABLET)');
+      else if (!ALL_UNITS.includes(sale) || !ALL_UNITS.includes(base)) fail(['saleUnit', 'baseUnit'], `Unknown unit — use one of ${ALL_UNITS.join(', ')}`);
       else {
         const type = unitTypeOf(base) ?? 'COUNT';
         const purchase = r.purchaseUnit.toUpperCase() || sale;
         const pPack = purchase === sale ? 1 : Number(r.purchasePack || '0');
-        if (!ALL_UNITS.includes(purchase)) errors.push(`Unknown purchase unit — use one of ${ALL_UNITS.join(', ')}`);
+        if (!ALL_UNITS.includes(purchase)) fail(['purchaseUnit'], `Unknown purchase unit — use one of ${ALL_UNITS.join(', ')}`);
         units = { type, base, sale, salePack: pack, purchase, purchasePack: pPack, allowLooseSale: base !== sale };
         const problem = unitsProblem(units);
-        if (problem) errors.push(problem);
+        if (problem) fail(['saleUnit', 'baseUnit', 'pack', 'purchaseUnit', 'purchasePack'], problem);
       }
       const catName = r.category || CATEGORY_BY_BASE[base] || 'FMCG';
       const cat = catByKey.get(categoryKey(catName));
-      if (!cat) errors.push(`Category “${r.category}” doesn’t exist — ask for it in Settings → Inventory (MedBox24 adds it for every shop) or leave it blank`);
+      if (!cat) fail(['category'], `Category “${r.category}” doesn’t exist — ask for it in Settings → Inventory (MedBox24 adds it for every shop) or leave it blank`);
       const schedule = (r.schedule.toUpperCase().replace(/^SCHEDULE\s*/, '').replace(/[\s-]/g, '_') || 'OTC') as (typeof SCHEDULE_TYPES)[number];
-      if (!SCHEDULE_TYPES.includes(schedule)) errors.push('Schedule is OTC, H, H1, X or NON_DRUG');
+      if (!SCHEDULE_TYPES.includes(schedule)) fail(['schedule'], 'Schedule is OTC, H, H1, X or NON_DRUG');
       scheduleOf = schedule;
       const gst = r.gst ? Number(r.gst.replace(/%/g, '')) : defaultGst;
       gstOf = gst;
-      if (!rates.includes(gst)) errors.push(`GST ${r.gst || String(gst)} is not in your tax list (${rates.join(', ')}) — add it in Settings → Tax`);
+      if (!rates.includes(gst)) fail(['gst'], `GST ${r.gst || String(gst)} is not in your tax list (${rates.join(', ')}) — add it in Settings → Tax`);
       const storage = /^(cold|fridge|2-8)/i.test(r.storage) ? 'COLD' : /^(controlled|locked)/i.test(r.storage) ? 'CONTROLLED' : 'NORMAL';
-      if (r.storage && !/^(normal|cold|fridge|2-8|controlled|locked)/i.test(r.storage)) errors.push('Storage is Normal, Cold or Controlled');
-      if (r.hsn && !/^\d{4,8}$/.test(r.hsn)) errors.push('HSN has 4 to 8 digits');
-      if (r.barcode && !/^[A-Za-z0-9-]{4,32}$/.test(r.barcode)) errors.push('Barcode has 4 to 32 letters or digits');
-      if (r.barcode && takenCodes.has(r.barcode)) errors.push('Another product already has this barcode');
+      if (r.storage && !/^(normal|cold|fridge|2-8|controlled|locked)/i.test(r.storage)) fail(['storage'], 'Storage is Normal, Cold or Controlled');
+      if (r.hsn && !/^\d{4,8}$/.test(r.hsn)) fail(['hsn'], 'HSN has 4 to 8 digits');
+      if (r.barcode && !/^[A-Za-z0-9-]{4,32}$/.test(r.barcode)) fail(['barcode'], 'Barcode has 4 to 32 letters or digits');
+      if (r.barcode && takenCodes.has(r.barcode)) fail(['barcode'], 'Another product already has this barcode');
       const sig = units ? `${units.base}/${units.sale}/${units.salePack}` : '';
       const first = newUnits.get(r.name.toLowerCase());
       if (first === undefined) newUnits.set(r.name.toLowerCase(), sig);
@@ -160,7 +167,7 @@ async function plan(t: TenantContext, rows: Row[], session?: ClientSession): Pro
     const salePack = known ? packOf(known.units as Units) : (units?.salePack ?? 1);
     const saleName = known ? (known.units as Units).sale : (units?.sale ?? 'PIECE');
     const sell = r.sellPrice ? rupees(r.sellPrice) : undefined;
-    if (r.sellPrice && (sell === null || sell === undefined || sell < 1 || sell > MAX_PAISE)) errors.push('Sell price should be a price like 30.00');
+    if (r.sellPrice && (sell === null || sell === undefined || sell < 1 || sell > MAX_PAISE)) fail(['sellPrice'], 'Sell price should be a price like 30.00');
     const sellPrice = sell ?? undefined;
     if (draft && sellPrice) Object.assign(draft, { sellPrice, sellPriceAt: new Date() });
     // Stock columns are optional together: all blank = the product only (or, for one you have, its new sell price).
@@ -169,33 +176,33 @@ async function plan(t: TenantContext, rows: Row[], session?: ClientSession): Pro
       // A product you have with nothing new (an exported list sent back) is skipped, not an error.
       if (known && !sellPrice) warnings.push('Already in your products and nothing new on this row — skipped. Fill batch, quantity, MRP and rate to add stock, or a sell price to change it');
       const label = known && sellPrice ? `Sell price ${inr(sellPrice)}` : '—';
-      return { row: i + 1, name: r.name, product: known ? 'existing' : 'new', productId: known?._id, draft, sellPrice, stock: null, quantityLabel: label, errors, warnings } satisfies Plan;
+      return { row: i + 1, name: r.name, product: known ? 'existing' : 'new', productId: known?._id, draft, sellPrice, stock: null, quantityLabel: label, errors, bad, warnings } satisfies Plan;
     }
-    if (r.batch && !/^[A-Za-z0-9/-]{1,20}$/.test(r.batch)) errors.push('Batch number: letters, numbers, / and - only');
+    if (r.batch && !/^[A-Za-z0-9/-]{1,20}$/.test(r.batch)) fail(['batch'], 'Batch number: letters, numbers, / and - only');
     const parsed = r.expiry ? parseExpiry(r.expiry) : undefined;
-    if (r.expiry && !parsed && !noExpiry) errors.push('Expiry should look like 12/26 or 12/2026');
+    if (r.expiry && !parsed && !noExpiry) fail(['expiry'], 'Expiry should look like 12/26 or 12/2026');
     const lot = lotOf({ noExpiry, scheduleType: scheduleOf }, r.batch.toUpperCase(), parsed ?? undefined, lotDay);
     // A typed expiry that can't be read already has its own message.
-    if ('field' in lot && !(lot.field === 'expiry' && r.expiry)) errors.push(lot.field === 'expiry' ? 'Expiry is missing (MM/YY) — or write No under Has expiry for a device' : 'Batch number is missing — only a non-medicine may leave it blank');
+    if ('field' in lot && !(lot.field === 'expiry' && r.expiry)) fail(lot.field === 'expiry' ? ['expiry', 'hasExpiry'] : ['batch'], lot.field === 'expiry' ? 'Expiry is missing (MM/YY) — or write No under Has expiry for a device' : 'Batch number is missing — only a non-medicine may leave it blank');
     const expiry = 'field' in lot ? null : lot.expiry;
     if (expiry && expiry.getTime() < Date.now()) warnings.push('Already expired — it will not sell');
     const qty = Number(r.quantity);
-    if (!r.quantity || !Number.isInteger(qty) || qty < 1) errors.push(`Quantity must be a whole number of ${saleName}`);
+    if (!r.quantity || !Number.isInteger(qty) || qty < 1) fail(['quantity'], `Quantity must be a whole number of ${saleName}`);
     const mrp = rupees(r.mrp);
-    if (mrp === null || mrp < 1 || mrp > MAX_PAISE) errors.push('MRP should be a price like 30.00');
+    if (mrp === null || mrp < 1 || mrp > MAX_PAISE) fail(['mrp'], 'MRP should be a price like 30.00');
     // Stock keeps the rate before GST (GST paid comes back as input credit); a rate with GST is taken back out of it.
     const withGst = r.rateWithGst && !r.rate ? rupees(r.rateWithGst) : undefined;
-    if (r.rate && r.rateWithGst) errors.push('Fill one purchase rate — before GST or with GST, not both');
-    if (withGst === null) errors.push('Purchase rate with GST should be a price like 23.52');
+    if (r.rate && r.rateWithGst) fail(['rate', 'rateWithGst'], 'Fill one purchase rate — before GST or with GST, not both');
+    if (withGst === null) fail(['rateWithGst'], 'Purchase rate with GST should be a price like 23.52');
     const rate = withGst != null ? exGst(withGst, gstOf) : rupees(r.rate);
-    if (rate === null || rate > MAX_PAISE) errors.push('Purchase rate should be a price like 21.00');
+    if (rate === null || rate > MAX_PAISE) fail(r.rate ? ['rate'] : ['rate', 'rateWithGst'], 'Purchase rate should be a price like 21.00');
     const minPrice = r.minPrice ? rupees(r.minPrice) : null;
-    if (r.minPrice && (minPrice === null || minPrice > MAX_PAISE)) errors.push('Lowest price should be a price like 25.00');
+    if (r.minPrice && (minPrice === null || minPrice > MAX_PAISE)) fail(['minPrice'], 'Lowest price should be a price like 25.00');
     if (minPrice !== null && mrp !== null && minPrice > mrp) warnings.push('Lowest price is above the MRP — check it');
     if (sellPrice && mrp !== null && sellPrice > mrp) warnings.push('Sell price is above this batch’s MRP — bills stop at the MRP');
-    if (r.rack && !/^[A-Za-z0-9][A-Za-z0-9-]{0,11}$/.test(r.rack)) errors.push('Rack: letters, numbers and dashes, like A-2-1');
+    if (r.rack && !/^[A-Za-z0-9][A-Za-z0-9-]{0,11}$/.test(r.rack)) fail(['rack'], 'Rack: letters, numbers and dashes, like A-2-1');
     const quantity = qty * salePack;
-    if (quantity > MAX_QTY) errors.push('Quantity is too large');
+    if (quantity > MAX_QTY) fail(['quantity'], 'Quantity is too large');
 
     return {
       row: i + 1,
@@ -207,13 +214,14 @@ async function plan(t: TenantContext, rows: Row[], session?: ClientSession): Pro
       stock: { batchNumber: 'field' in lot ? r.batch : lot.batchNumber, expiry: expiry ?? new Date(0), quantity, mrp: mrp ?? 0, minPrice, purchaseRate: rate ?? 0, rack: r.rack.toUpperCase() },
       quantityLabel: `${String(qty)} ${saleName}`,
       errors,
+      bad,
       warnings,
     };
   });
 }
 
 const view = (p: Plan[]) => ({
-  rows: p.map(({ row, name, product, quantityLabel, errors, warnings, stock }) => ({ row, name, product, batch: stock?.batchNumber ?? '', quantity: quantityLabel, errors, warnings })),
+  rows: p.map(({ row, name, product, quantityLabel, errors, bad, warnings, stock }) => ({ row, name, product, batch: stock?.batchNumber ?? '', quantity: quantityLabel, errors, bad, warnings })),
   summary: {
     rows: p.length,
     errors: p.filter((x) => x.errors.length).length,

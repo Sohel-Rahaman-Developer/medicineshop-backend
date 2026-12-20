@@ -12,6 +12,17 @@ export interface ReleaseNote {
 
 export const CHANGELOG: ReleaseNote[] = [
   {
+    version: '1.79.2',
+    date: '2026-12-20',
+    title: 'Import: every box with a problem is red, and clears as soon as it is right',
+    shop: [
+      'Fixing a row before import (products and old sales): every box with a problem is red — both purchase rates when both are filled, Units boxes when the units don’t fit — in every language, not only English.',
+      'As you stop typing, that one row is checked again: the red and the message go the moment the value is right, and stay while it is still wrong. The boxes keep their place while you type. Press Check once more before Import, as before.',
+    ],
+    admin: [],
+    api: [],
+  },
+  {
     version: '1.79.1',
     date: '2026-12-20',
     title: 'Old sales Guide, no column step for template files, the wrong file caught, rack lists',

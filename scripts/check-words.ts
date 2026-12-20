@@ -95,6 +95,7 @@ export function messagesIn(path: string): string[] {
       // Alerts and events: their title, body and item lines are read in the bell.
       else if (callee === 'alert' || callee === 'emit') for (const a of args) addProps(a, true, ['title', 'body', 'sub']);
       else if (/^(errors|warnings|notes)\.push$/.test(callee)) add(args[0]);
+      else if (callee === 'fail') add(args[1]);
       else if (callee === 'sent' || callee === 'created') add(args[2]);
       else if (callee.endsWith('addIssue')) addProps(args[0]);
       else if (ts.isPropertyAccessExpression(n.expression) && ZOD.has(n.expression.name.text) && /\bz\b|\.(refine|min|max|regex)\(/.test(callee + n.getText())) {

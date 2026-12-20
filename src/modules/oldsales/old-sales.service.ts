@@ -70,45 +70,51 @@ function money(v: string): number | null {
 }
 
 type Line = { billNumber: string; billDate: Date; customerName: string; buyerGstin: string; item: string; hsnCode: string; paymentMode: string; quantity: number | null; gstRate: number; taxable: number; cgst: number; sgst: number; igst: number; total: number };
-type Checked = { row: number; errors: string[]; line: Line | null };
+/** `bad`: the columns each error is about, in the same order (the screen marks them in any language). */
+type Checked = { row: number; errors: string[]; bad: string[][]; line: Line | null };
 
 function check(r: Row, i: number, shopState: string, now: Date): Checked {
   const errors: string[] = [];
+  const bad: string[][] = [];
+  const fail = (keys: string[], text: string) => {
+    errors.push(text);
+    bad.push(keys);
+  };
   const billDate = parseDay(r.date, now);
-  if (!r.date) errors.push('Date is needed');
-  else if (!billDate) errors.push(`Date “${r.date}”: write it like 03/04/2026, from 1 July 2017 to today`);
-  if (!r.bill) errors.push('Bill no. is needed');
-  else if (r.bill.length > 40) errors.push('Bill no. is at most 40 characters');
-  if (!r.item) errors.push('Product is needed');
+  if (!r.date) fail(['date'], 'Date is needed');
+  else if (!billDate) fail(['date'], `Date “${r.date}”: write it like 03/04/2026, from 1 July 2017 to today`);
+  if (!r.bill) fail(['bill'], 'Bill no. is needed');
+  else if (r.bill.length > 40) fail(['bill'], 'Bill no. is at most 40 characters');
+  if (!r.item) fail(['item'], 'Product is needed');
   const hsnCode = r.hsn.replace(/\s/g, '');
-  if (hsnCode && !(/^\d+$/.test(hsnCode) && [4, 6, 8].includes(hsnCode.length))) errors.push(`HSN “${r.hsn}”: 4, 6 or 8 digits, like 3004`);
+  if (hsnCode && !(/^\d+$/.test(hsnCode) && [4, 6, 8].includes(hsnCode.length))) fail(['hsn'], `HSN “${r.hsn}”: 4, 6 or 8 digits, like 3004`);
   const paymentMode = r.payment ? payOf(r.payment) : '';
-  if (paymentMode === null) errors.push(`Payment “${r.payment}”: write Cash, UPI, Card, Credit, Cheque or Bank`);
+  if (paymentMode === null) fail(['payment'], `Payment “${r.payment}”: write Cash, UPI, Card, Credit, Cheque or Bank`);
   const gstin = r.gstin.toUpperCase();
-  if (gstin && !GSTIN_RE.test(gstin)) errors.push(`GSTIN “${r.gstin}” looks wrong — 15 characters, like 19ABCDE1234F1Z5`);
+  if (gstin && !GSTIN_RE.test(gstin)) fail(['gstin'], `GSTIN “${r.gstin}” looks wrong — 15 characters, like 19ABCDE1234F1Z5`);
   const gstRate = Number(r.gst.replace(/%$/, '').trim());
-  if (!r.gst || !OLD_GST_RATES.includes(gstRate)) errors.push(`GST % “${r.gst}”: write 0, 5, 12, 18, 28 or 40`);
+  if (!r.gst || !OLD_GST_RATES.includes(gstRate)) fail(['gst'], `GST % “${r.gst}”: write 0, 5, 12, 18, 28 or 40`);
   let quantity: number | null = null;
   if (r.qty) {
     const q = Number(r.qty.replace(/,/g, ''));
-    if (!Number.isFinite(q) || q <= 0 || q > 1_000_000) errors.push(`Qty “${r.qty}” is not a number above 0`);
+    if (!Number.isFinite(q) || q <= 0 || q > 1_000_000) fail(['qty'], `Qty “${r.qty}” is not a number above 0`);
     else quantity = Math.round(q * 1000) / 1000;
   }
   const amount = r.amount ? money(r.amount) : null;
   const taxableIn = r.taxable ? money(r.taxable) : null;
-  if (r.amount && amount === null) errors.push(`Amount “${r.amount}” is not a rupee amount`);
-  if (r.taxable && taxableIn === null) errors.push(`Amount before GST “${r.taxable}” is not a rupee amount`);
-  if (!r.amount && !r.taxable) errors.push('Amount is needed (with GST, or before GST)');
-  if ((amount ?? 0) < 0 || (taxableIn ?? 0) < 0) errors.push('A minus amount: leave returns out of this file');
-  if ((amount ?? 0) > 1_000_000_000 || (taxableIn ?? 0) > 1_000_000_000) errors.push('Amount is too large');
-  if (errors.length || !billDate) return { row: i + 1, errors, line: null };
+  if (r.amount && amount === null) fail(['amount'], `Amount “${r.amount}” is not a rupee amount`);
+  if (r.taxable && taxableIn === null) fail(['taxable'], `Amount before GST “${r.taxable}” is not a rupee amount`);
+  if (!r.amount && !r.taxable) fail(['amount', 'taxable'], 'Amount is needed (with GST, or before GST)');
+  if ((amount ?? 0) < 0 || (taxableIn ?? 0) < 0) fail((amount ?? 0) < 0 ? ['amount'] : ['taxable'], 'A minus amount: leave returns out of this file');
+  if ((amount ?? 0) > 1_000_000_000 || (taxableIn ?? 0) > 1_000_000_000) fail((amount ?? 0) > 1_000_000_000 ? ['amount'] : ['taxable'], 'Amount is too large');
+  if (errors.length || !billDate) return { row: i + 1, errors, bad, line: null };
   const rate = gstRate;
   const taxable = taxableIn ?? exGst(amount ?? 0, rate);
   const total = amount ?? taxable + Math.round((taxable * rate) / 100);
   const tax = total - taxable;
   if (tax < 0) {
-    errors.push('Amount with GST is less than the amount before GST');
-    return { row: i + 1, errors, line: null };
+    fail(['amount', 'taxable'], 'Amount with GST is less than the amount before GST');
+    return { row: i + 1, errors, bad, line: null };
   }
   // Another state's GSTIN pays IGST; everyone else CGST + SGST.
   const inter = Boolean(gstin && shopState && gstin.slice(0, 2) !== shopState);
@@ -116,6 +122,7 @@ function check(r: Row, i: number, shopState: string, now: Date): Checked {
   return {
     row: i + 1,
     errors: [],
+    bad: [],
     line: { billNumber: r.bill, billDate, customerName: r.customer.slice(0, 80), buyerGstin: gstin, item: r.item.slice(0, 120), hsnCode, paymentMode: paymentMode ?? '', quantity, gstRate: rate, taxable, cgst: inter ? 0 : half, sgst: inter ? 0 : tax - half, igst: inter ? tax : 0, total },
   };
 }
@@ -123,7 +130,7 @@ function check(r: Row, i: number, shopState: string, now: Date): Checked {
 const dayKey = (d: Date) => istIsoDay(d);
 
 type Summary = { rows: number; bills: number; from: Date | null; to: Date | null; taxable: number; tax: number; total: number };
-type ImportOut = { saved: boolean; importId: string | null; summary: Summary; errors: { row: number; errors: string[] }[] };
+type ImportOut = { saved: boolean; importId: string | null; summary: Summary; errors: { row: number; errors: string[]; bad: string[][] }[] };
 /** A save that found problems: nothing is written and the retry key stays free. */
 class NotSaved extends Error {
   constructor(readonly out: ImportOut) {
@@ -142,8 +149,9 @@ async function evaluate(t: TenantContext, input: OldSalesImportInput, now: Date,
   const earlier = await OldSaleModel.find({ shopId: t.shopId, billNumber: { $in: [...new Set(lines.map((l) => l.billNumber))] }, ...(importId ? { importId: { $ne: importId } } : {}) }).select('billNumber billDate').session(session).lean();
   const seen = new Set(earlier.map((e) => `${e.billNumber}|${dayKey(e.billDate)}`));
   for (const c of checked) {
-    const { line, errors } = c;
+    const { line, errors, bad } = c;
     if (!line || !seen.has(`${line.billNumber}|${dayKey(line.billDate)}`)) continue;
+    bad.push(['bill', 'date']);
     errors.push(`Bill ${line.billNumber} of ${dayKey(line.billDate)} is already imported`);
     c.line = null;
   }
@@ -158,7 +166,7 @@ async function evaluate(t: TenantContext, input: OldSalesImportInput, now: Date,
     tax: good.reduce((s, l) => s + l.cgst + l.sgst + l.igst, 0),
     total: good.reduce((s, l) => s + l.total, 0),
   };
-  return { importId, good, summary, errors: checked.filter((c) => c.errors.length).map((c) => ({ row: c.row, errors: c.errors })) };
+  return { importId, good, summary, errors: checked.filter((c) => c.errors.length).map((c) => ({ row: c.row, errors: c.errors, bad: c.bad })) };
 }
 
 /** Checks every row; saves only when asked and nothing is wrong. Chunks of one file share the importId the first one made. */

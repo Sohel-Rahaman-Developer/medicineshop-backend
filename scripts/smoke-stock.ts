@@ -359,6 +359,10 @@ async function main() {
   const dr = data<{ rows: { row: number; product: string; errors: string[]; warnings: string[] }[]; summary: { errors: number; newProducts: number } }>(dry);
   check('dry run → per-row result', dry.status === 200 && dr.rows.length === 4, code(dry));
   check('row 4 has its errors listed, each once (a bad expiry is not also “missing”)', dr.rows[3]?.errors.length === 3 && !dr.rows[3].errors.some((e) => e.startsWith('Expiry is missing')), JSON.stringify(dr.rows[3]?.errors));
+  const r4 = dr.rows[3] as { errors: string[]; bad?: string[][] } | undefined;
+  check('…and the columns each error is about, in the same order (the screen marks them in any language)', r4?.bad?.length === r4?.errors.length && r4?.bad?.[r4.errors.findIndex((e) => e.startsWith('Expiry should'))]?.join() === 'expiry', JSON.stringify(r4?.bad));
+  const twoRates = data<{ rows: { errors: string[]; bad: string[][] }[] }>(await owner.post('/products/import', { clientRequestId: randomUUID(), dryRun: true, rows: [{ name: 'Dolo 650 Tablet', batch: 'DLB1', expiry: '03/30', quantity: '1', mrp: '30', rate: '21', rateWithGst: '23' }] })).rows[0];
+  check('both purchase rates → that error marks both rate columns', twoRates?.bad[twoRates.errors.findIndex((e) => e.startsWith('Fill one purchase rate'))]?.join() === 'rate,rateWithGst', JSON.stringify(twoRates));
   check('existing vs new products detected', dr.rows[0]?.product === 'existing' && dr.rows[1]?.product === 'new' && dr.summary.newProducts === 3);
   check('no units given → PIECE warning', dr.rows[2]?.warnings.some((w) => w.includes('PIECE')) === true);
   check('nothing written by a dry run', (await ProductModel.countDocuments({ shopId: shop1, nameLower: 'azithral 500' })) === 0);
