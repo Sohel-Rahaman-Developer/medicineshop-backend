@@ -31,7 +31,8 @@ type Row = z.infer<typeof rowSchema>;
 const IST = 5.5 * 60 * 60 * 1000;
 const DAY = 24 * 60 * 60 * 1000;
 const GST_START = Date.UTC(2017, 6, 1);
-export const OLD_GST_RATES = [0, 0.25, 3, 5, 12, 18, 28];
+// 40% since 22 Sep 2025 (cold drinks, tobacco); 12 and 28 stay for bills before it.
+export const OLD_GST_RATES = [0, 0.25, 3, 5, 12, 18, 28, 40];
 
 /** "2026-04-03", "03/04/2026", "3-4-26", "03.04.2026" → noon IST that day; day first, as Indian registers write it. */
 export function parseDay(v: string, now = new Date()): Date | null {
@@ -86,7 +87,7 @@ function check(r: Row, i: number, shopState: string, now: Date): Checked {
   const gstin = r.gstin.toUpperCase();
   if (gstin && !GSTIN_RE.test(gstin)) errors.push(`GSTIN “${r.gstin}” looks wrong — 15 characters, like 19ABCDE1234F1Z5`);
   const gstRate = Number(r.gst.replace(/%$/, '').trim());
-  if (!r.gst || !OLD_GST_RATES.includes(gstRate)) errors.push(`GST % “${r.gst}”: write 0, 5, 12, 18 or 28`);
+  if (!r.gst || !OLD_GST_RATES.includes(gstRate)) errors.push(`GST % “${r.gst}”: write 0, 5, 12, 18, 28 or 40`);
   let quantity: number | null = null;
   if (r.qty) {
     const q = Number(r.qty.replace(/,/g, ''));
@@ -217,7 +218,7 @@ const HOW_TO: [string, string, string][] = [
   ['Product', 'Yes', 'The medicine or item name, as on the bill.'],
   ['HSN', 'No', 'The HSN code, 4, 6 or 8 digits (medicines are mostly 3004). With it, the GST report’s HSN summary shows these sales under their code.'],
   ['Qty', 'No', 'How many were sold on that line.'],
-  ['GST %', 'Yes', '0, 5, 12, 18 or 28.'],
+  ['GST %', 'Yes', 'The rate on the bill that day: 0, 5, 12, 18, 28 or 40 (40 since 22 Sep 2025, like cold drinks).'],
   ['Amount with GST', 'One of the two', 'The line total the customer paid, GST included.'],
   ['Amount before GST', 'One of the two', 'The taxable value. With both amounts, GST = the difference.'],
   ['Payment', 'No', 'Cash, UPI, Card, Credit (udhaar), Cheque or Bank. Shown in the Imported sales report.'],

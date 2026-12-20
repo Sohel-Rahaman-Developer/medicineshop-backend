@@ -97,6 +97,8 @@ async function main() {
   check('before GST came in (1 July 2017) → the date problem', errs(9)[0]?.startsWith('Date “15/06/2017”') === true);
   check('with GST less than before GST → named', errs(10).includes('Amount with GST is less than the amount before GST'), JSON.stringify(errs(10)));
   check('HSN “30A” and Payment “barter” → both named', errs(11).length === 2 && errs(11)[0] === 'HSN “30A”: 4, 6 or 8 digits, like 3004' && errs(11)[1] === 'Payment “barter”: write Cash, UPI, Card, Credit, Cheque or Bank', JSON.stringify(errs(11)));
+  const c40 = data<Out>(await send([{ date: indian(d1), bill: 'C-1', item: 'Coca-Cola 300 ml Can', gst: '40', amount: '42' }], true));
+  check('GST 40% (since 22 Sep 2025, cold drinks) → fine: ₹30 + ₹12 GST', c40.errors.length === 0 && c40.summary.total === 4200 && c40.summary.tax === 1200, JSON.stringify(c40));
   const notSaved = data<Out>(await send([...good, ...bad], false));
   check('Save with problems left → not saved, nothing written', !notSaved.saved && (await OldSaleModel.countDocuments({ shopId: shop1 })) === 0);
   owner.lang = 'hi';

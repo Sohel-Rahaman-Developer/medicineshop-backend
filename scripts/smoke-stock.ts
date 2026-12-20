@@ -428,6 +428,7 @@ async function main() {
   check('chocolate without a batch number → today’s lot', /^LOT-\d{6}$/.test(kdr.rows[2]?.batch ?? ''), kdr.rows[2]?.batch);
   const ks = await owner.post('/products/import', { clientRequestId: randomUUID(), dryRun: false, rows: kinds });
   check('every kind saves', ks.status === 200, code(ks));
+  check('a new rack on a product-only row (Pantocid, A-1-3) joins the rack list', data<{ code: string }[]>(await owner.get('/racks')).some((r) => r.code === 'A-1-3'));
   const pan = await ProductModel.findOne({ shopId: shop1, nameLower: 'pantocid 40 tablet' }).lean();
   check('Pantocid 40: product with no batch, bought by BOX of 10 STRIP, Schedule H', pan !== null && (await BatchModel.countDocuments({ shopId: shop1, productId: pan._id })) === 0 && pan.units?.purchase === 'BOX' && (pan.units.conversions as Record<string, number>).BOX === 150 && pan.scheduleType === 'H');
   const bp = await ProductModel.findOne({ shopId: shop1, nameLower: 'omron bp monitor' }).lean();

@@ -12,6 +12,23 @@ export interface ReleaseNote {
 
 export const CHANGELOG: ReleaseNote[] = [
   {
+    version: '1.79.1',
+    date: '2026-12-20',
+    title: 'Old sales Guide, no column step for template files, the wrong file caught, rack lists',
+    shop: [
+      'Import old sales has a Guide button (it blinks until you open it once): every column of the file, what to write in it and a sample, grouped by the header colour — what must be filled, the two amounts (fill one), and what can stay blank. A wholesaler sees which columns put a bill in the GST report’s B2B part. In your chosen language.',
+      'Old sales take GST 40% too (since 22 Sep 2025, like cold drinks); 12% and 28% stay for bills from before.',
+      'Import a file made from the template and the column step is gone: “All 11 columns of your file are recognised” — just press Check. A file from other software shows which column is which (left: what MedBox24 needs, right: your file’s column) and names the columns it won’t use.',
+      'One old sales file can hold every date — a month, a year or more. No file per day.',
+      'Fixing a row before import: Edit opens with the wrong field first, marked red, the cursor already in it — no hunting through every column.',
+      'In that Edit, Rack, Category, Storage and Has expiry (and GST % and Payment for old sales) offer a list under the box — pick one or type. A new rack typed in the file joins your Racks list, also on a product-only row.',
+      'The wrong file is caught at once: an old sales file in Products → Import Excel (or a products file in Import old sales) says what it is and where it goes, instead of a row error on every line. If every row of a file has a problem, it says the file or a column may be wrong.',
+      'On a laptop or desktop the import window opens wide once a file is chosen, with a row’s fields three across.',
+    ],
+    admin: [],
+    api: [],
+  },
+  {
     version: '1.79.0',
     date: '2026-12-20',
     title: 'Check every imported row before it is saved; all bills in the sales PDF',

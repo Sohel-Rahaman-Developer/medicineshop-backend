@@ -1178,7 +1178,7 @@
   "Bill no. is at most 40 characters": "Bill నంబర్ గరిష్ఠంగా 40 అక్షరాలు",
   "Product is needed": "Product అవసరం",
   "GSTIN “{gstin}” looks wrong — 15 characters, like 19ABCDE1234F1Z5": "GSTIN “{gstin}” తప్పుగా ఉంది — 15 అక్షరాలు, ఉదా. 19ABCDE1234F1Z5",
-  "GST % “{gst}”: write 0, 5, 12, 18 or 28": "GST % “{gst}”: 0, 5, 12, 18 లేదా 28 రాయండి",
+  "GST % “{gst}”: write 0, 5, 12, 18, 28 or 40": "GST % “{gst}”: 0, 5, 12, 18, 28 లేదా 40 రాయండి",
   "HSN “{hsn}”: 4, 6 or 8 digits, like 3004": "HSN “{hsn}”: 4, 6 లేదా 8 అంకెలు రాయండి, ఉదా. 3004",
   "Payment “{payment}”: write Cash, UPI, Card, Credit, Cheque or Bank": "Payment “{payment}”: Cash, UPI, Card, Credit, Cheque లేదా Bank రాయండి",
   "Qty “{qty}” is not a number above 0": "పరిమాణం “{qty}” 0 కంటే ఎక్కువ సంఖ్య కాదు",

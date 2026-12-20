@@ -1178,7 +1178,7 @@
   "Bill no. is at most 40 characters": "বিল নম্বর সর্বোচ্চ 40 অক্ষরের",
   "Product is needed": "প্রোডাক্ট লাগবে",
   "GSTIN “{gstin}” looks wrong — 15 characters, like 19ABCDE1234F1Z5": "GSTIN “{gstin}” ভুল মনে হচ্ছে — 15 অক্ষর, যেমন 19ABCDE1234F1Z5",
-  "GST % “{gst}”: write 0, 5, 12, 18 or 28": "GST % “{gst}”: 0, 5, 12, 18 বা 28 লিখুন",
+  "GST % “{gst}”: write 0, 5, 12, 18, 28 or 40": "GST % “{gst}”: 0, 5, 12, 18, 28 বা 40 লিখুন",
   "HSN “{hsn}”: 4, 6 or 8 digits, like 3004": "HSN “{hsn}”: 4, 6 বা 8 অঙ্ক লিখুন, যেমন 3004",
   "Payment “{payment}”: write Cash, UPI, Card, Credit, Cheque or Bank": "Payment “{payment}”: Cash, UPI, Card, Credit, Cheque বা Bank লিখুন",
   "Qty “{qty}” is not a number above 0": "পরিমাণ “{qty}” 0-এর বেশি সংখ্যা নয়",

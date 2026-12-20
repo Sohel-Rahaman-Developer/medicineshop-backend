@@ -14,7 +14,7 @@ import { RackModel } from '../racks/rack.model';
 import { ShopModel } from '../shops/shop.model';
 import { lotOf } from '../stock/stock.domain';
 import { openingOf, receiveBatches } from '../stock/stock.service';
-import { refreshRollups } from '../stock/stock.ledger';
+import { ensureRacks, refreshRollups } from '../stock/stock.ledger';
 import type { Actor } from '../user/actor';
 import { ProductModel, SCHEDULE_TYPES } from './product.model';
 import { inr } from '../../utils/money';
@@ -268,6 +268,8 @@ export async function importRows(t: TenantContext, actor: Actor, input: ImportIn
         })
       : [];
     const created = new Map(fresh.map((r, i) => [r.name.toLowerCase(), made[i]?._id]));
+    // A product-only row's new rack joins the rack list too (stock rows get theirs in receiveBatches).
+    await ensureRacks(t.shopId, fresh.map((r) => ({ code: typeof r.draft?.defaultRack === 'string' ? r.draft.defaultRack : '', storageType: typeof r.draft?.storageType === 'string' ? r.draft.storageType : 'NORMAL' })), session);
     setProgress(tracking, Math.ceil(rows.length / 3), total);
 
     const idOf = (r: (typeof rows)[number]) => {
