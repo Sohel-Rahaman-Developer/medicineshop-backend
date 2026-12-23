@@ -395,29 +395,32 @@ async function main() {
   const shopRacks = data<{ code: string }[]>(await owner.get('/racks'));
   const rule = (col: string, list: string, n: number, strict: boolean) =>
     blankSheet.includes(`showErrorMessage="${strict ? '1' : '0'}"`) && blankSheet.includes(`sqref="${col}2:${col}1001"><formula1>Lists!$${list}$2:$${list}$${String(n + 1)}</formula1>`) && new RegExp(`showErrorMessage="${strict ? '1' : '0'}"[^<]*sqref="${col}2:`).test(blankSheet);
-  check(`dropdowns on all 1,000 fill rows: the shop's ${String(catCount)} categories, 5 schedules, 6 GST rates, 21 units (no PACKET) on sale/base/purchase, 3 storages, Yes/No — strict`, catCount > 0 && rule('E', 'A', catCount, true) && rule('F', 'B', 5, true) && rule('G', 'C', 6, true) && ['J', 'K', 'M'].every((c) => rule(c, 'D', 21, true)) && rule('O', 'E', 3, true) && rule('P', 'F', 2, true), blankSheet.slice(blankSheet.indexOf('<dataValidations'), blankSheet.indexOf('</dataValidations>')));
-  check(`…rack: the shop's ${String(shopRacks.length)} racks, open (a new rack can be typed)`, shopRacks.length > 0 && rule('Y', 'G', shopRacks.length, false) && blankSheet.includes('<dataValidations count="9">'));
+  check(`dropdowns on all 1,000 fill rows: the shop's ${String(catCount)} categories, 5 schedules, 6 GST rates, 21 units (no PACKET) on sale/base/purchase, 3 storages, Yes/No — strict`, catCount > 0 && rule('S', 'A', catCount, true) && rule('F', 'B', 5, true) && rule('O', 'C', 6, true) && ['G', 'H', 'V'].every((c) => rule(c, 'D', 21, true)) && rule('X', 'E', 3, true) && rule('Y', 'F', 2, true), blankSheet.slice(blankSheet.indexOf('<dataValidations'), blankSheet.indexOf('</dataValidations>')));
+  check(`…rack: the shop's ${String(shopRacks.length)} racks, open (a new rack can be typed)`, shopRacks.length > 0 && rule('P', 'G', shopRacks.length, false) && blankSheet.includes('<dataValidations count="9">'));
   const listsSheet = book.get('xl/worksheets/sheet4.xml')?.toString('utf8') ?? '';
   check('…the Lists sheet holds them: one header + the longest list; Sample has no dropdowns', (listsSheet.match(/<row /g) ?? []).length === Math.max(catCount, 21, shopRacks.length) + 1 && !(book.get('xl/worksheets/sheet2.xml')?.toString('utf8') ?? '').includes('dataValidation'));
   const styles0 = book.get('xl/styles.xml')?.toString('utf8') ?? '';
-  check('…headers coloured: green must fill, blue stock + pack, grey optional', ['8FD3A8', 'BFDBF7', 'E7E7E7'].every((c) => styles0.includes(c)));
+  check('…headers coloured: green must fill, grey optional — no third colour', ['8FD3A8', 'E7E7E7'].every((c) => styles0.includes(c)) && !styles0.includes('BFDBF7'));
+  // Header cells are shared strings (t="s", <v> = index into sharedStrings.xml) or inline (<is><t>).
+  const shared = [...(book.get('xl/sharedStrings.xml')?.toString('utf8') ?? '').matchAll(/<si>(?:<t[^>]*>([^<]*)<\/t>)?/g)].map((m) => m[1] ?? '');
+  const headCells = [...(blankSheet.split('<row ')[1] ?? '').matchAll(/<c [^>]*?(t="s")?[^>]*>(?:<v>(\d+)<\/v>|<is><t[^>]*>([^<]*)<\/t><\/is>)/g)].map((m) => (m[2] !== undefined ? (shared[Number(m[2])] ?? '') : (m[3] ?? '')));
+  check('…the 5 must-fill columns first (name, batch, expiry, quantity, MRP), every other header says (optional)', headCells.slice(0, 5).join('|') === 'Product name|Batch number|Expiry (MM/YY)|Quantity (sale units)|MRP (per sale unit)' && headCells.length === 25 && headCells.slice(5).every((h) => h.endsWith(' (optional)')), headCells.join('|'));
   const styles = book.get('xl/styles.xml')?.toString('utf8') ?? '';
   check('Your products: only the header is filled, 1,000 rows ready with the header frozen', (blankSheet.match(/<row /g) ?? []).length === 1001 && blankSheet.split('<row ').slice(2).every((r) => !/<v>|<is>/.test(r)) && blankSheet.includes('<pane '));
-  check('…batch, expiry, barcode, HSN, rack stay text (Excel can’t turn 08/27 into a date)', /formatCode="@"/.test(styles) && /<c r="R500" s="\d+"\/>/.test(blankSheet) && /<c r="I500" s="\d+"\/>/.test(blankSheet));
-  const { templateRows } = await import('../src/modules/products/products.import.js');
-  const KEYS = ['name', 'company', 'salt', 'strength', 'category', 'schedule', 'gst', 'hsn', 'barcode', 'saleUnit', 'baseUnit', 'pack', 'purchaseUnit', 'purchasePack', 'storage', 'hasExpiry', 'batch', 'expiry', 'quantity', 'mrp', 'rate', 'rateWithGst', 'sellPrice', 'minPrice', 'rack'];
+  check('…batch, expiry, barcode, HSN, rack stay text (Excel can’t turn 08/27 into a date)', /formatCode="@"/.test(styles) && /<c r="C500" s="\d+"\/>/.test(blankSheet) && /<c r="U500" s="\d+"\/>/.test(blankSheet));
+  const { templateRows, TEMPLATE_KEYS: KEYS } = await import('../src/modules/products/products.import.js');
   const sampleRows = templateRows().map((r) => Object.fromEntries(KEYS.map((k, i) => [k, r[i] ?? ''])));
   check(`every sample row has the template's ${String(KEYS.length)} columns`, templateRows().every((r) => r.length === KEYS.length), templateRows().map((r) => r.length).join());
   const fresh = await h.signIn('sample@stock1.test');
   fresh.shopId = data<{ id: string }>(await fresh.post('/shops', shopBody('Sample Check Pharmacy'))).id;
   const freshSheet = unzip((await fresh.get('/products/import/template')).body).get('xl/worksheets/sheet1.xml')?.toString('utf8') ?? '';
-  check('a new shop with no racks: 8 dropdowns, none on Rack', freshSheet.includes('<dataValidations count="8">') && !freshSheet.includes('sqref="Y2:'));
+  check('a new shop with no racks: 8 dropdowns, none on Rack', freshSheet.includes('<dataValidations count="8">') && !freshSheet.includes('sqref="P2:'));
   check('a new shop’s default GST is 5% (most medicines since 22 Sep 2025)', data<{ defaultGstRate: number }>(await fresh.get('/tax')).defaultGstRate === 5);
   const sd = await fresh.post('/products/import', { clientRequestId: randomUUID(), dryRun: true, rows: sampleRows });
   const sdr = data<{ rows: { errors: string[]; warnings: string[] }[]; summary: { errors: number; newProducts: number } }>(sd);
   check(`the Sample sheet imports into a new shop: ${String(sampleRows.length)} rows, 0 errors, 0 warnings, 13 products`, sd.status === 200 && sdr.summary.errors === 0 && sdr.rows.every((r) => !r.warnings.length) && sdr.summary.newProducts === 13, JSON.stringify(sdr.rows.map((r) => [...r.errors, ...r.warnings]).filter((x) => x.length)));
   const in2028 = templateRows(new Date('2028-01-15T00:00:00Z'));
-  check('sample expiry counts from today, never stale (Jan 2028 → Dolo 11/28)', in2028[0]?.[17] === '11/28', String(in2028[0]?.[17]));
+  check('sample expiry counts from today, never stale (Jan 2028 → Dolo 11/28)', in2028[0]?.[2] === '11/28', String(in2028[0]?.[2]));
   const kinds = [
     { name: 'Pantocid 40 Tablet', saleUnit: 'STRIP', baseUnit: 'TABLET', pack: '15', purchaseUnit: 'BOX', purchasePack: '10', category: 'Tablet', schedule: 'H', rack: 'A-1-3' },
     { name: 'Omron BP Monitor', saleUnit: 'PIECE', baseUnit: 'PIECE', pack: '1', category: 'Device', schedule: 'NON_DRUG', gst: '18', hasExpiry: 'No', quantity: '2', mrp: '2450', rate: '1800', minPrice: '2200' },
@@ -443,6 +446,8 @@ async function main() {
   check('an existing product with nothing new on the row → skipped with a note, not an error (an exported list sent back)', data<{ summary: { errors: number }; rows: { warnings: string[] }[] }>(again).summary.errors === 0 && data<{ rows: { warnings: string[] }[] }>(again).rows[0]?.warnings[0]?.startsWith('Already in your products and nothing new') === true);
   const medNoBatch = await owner.post('/products/import', { clientRequestId: randomUUID(), dryRun: true, rows: [{ name: 'Pantocid 40 Tablet', expiry: '03/30', quantity: '2', mrp: '150', rate: '100' }] });
   check('a medicine without a batch number → row error', data<{ rows: { errors: string[] }[] }>(medNoBatch).rows[0]?.errors.some((e) => e.includes('Batch number is missing')) === true);
+  const noRate = await owner.post('/products/import', { clientRequestId: randomUUID(), dryRun: true, rows: [{ name: 'Rateless 10 Tablet', saleUnit: 'STRIP', baseUnit: 'TABLET', pack: '10', batch: 'RL01', expiry: '03/30', quantity: '2', mrp: '50' }] });
+  check('purchase rate is optional, as on the Add product screen: no rate → no error', noRate.status === 200 && data<{ summary: { errors: number } }>(noRate).summary.errors === 0, code(noRate));
   const badExp = await owner.post('/products/import', { clientRequestId: randomUUID(), dryRun: true, rows: [{ name: 'Thing X', hasExpiry: 'maybe' }] });
   check('Has expiry must be Yes or No', data<{ rows: { errors: string[] }[] }>(badExp).rows[0]?.errors.includes('Has expiry is Yes or No') === true);
 

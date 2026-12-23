@@ -12,6 +12,20 @@ export interface ReleaseNote {
 
 export const CHANGELOG: ReleaseNote[] = [
   {
+    version: '1.80.0',
+    date: '2026-12-23',
+    title: 'Add product asks only what is on the shelf; prices say what to type',
+    shop: [
+      'Add product is short: kind, name, Schedule (OTC / H / H1 / X), and the batch — number, expiry, quantity and the MRP printed on the pack. Company, pack, GST, the price you bought at, sell price, lowest price and rack are under More details (optional).',
+      'Every price box says what it is for: “MRP of 1 strip” (as printed, GST already in it, with what 1 tablet comes to), “Bought 1 strip for” (with or before GST, as on your bill). Profit is the price without GST minus your cost before GST, the way your P&L counts it.',
+      'Add stock: batch, expiry, quantity and MRP; the price you bought at is optional, under More (optional) with the lowest price, rack and made-in.',
+      'Each batch on a product has Details: expiry, stock, MRP, cost and profit, rack. Set the lowest price there, or move the batch to another rack.',
+      'Excel template: the five must-fill columns come first, in green (Product name, Batch number, Expiry, Quantity, MRP); every other column says (optional). Your older files still import.',
+    ],
+    admin: [],
+    api: [],
+  },
+  {
     version: '1.79.2',
     date: '2026-12-20',
     title: 'Import: every box with a problem is red, and clears as soon as it is right',

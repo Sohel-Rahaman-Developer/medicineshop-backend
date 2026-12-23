@@ -194,7 +194,8 @@ async function plan(t: TenantContext, rows: Row[], session?: ClientSession): Pro
     const withGst = r.rateWithGst && !r.rate ? rupees(r.rateWithGst) : undefined;
     if (r.rate && r.rateWithGst) fail(['rate', 'rateWithGst'], 'Fill one purchase rate — before GST or with GST, not both');
     if (withGst === null) fail(['rateWithGst'], 'Purchase rate with GST should be a price like 23.52');
-    const rate = withGst != null ? exGst(withGst, gstOf) : rupees(r.rate);
+    // Blank rate = no cost counted, as on the Add product screen; the next purchase brings the real one.
+    const rate = withGst != null ? exGst(withGst, gstOf) : r.rate ? rupees(r.rate) : 0;
     if (rate === null || rate > MAX_PAISE) fail(r.rate ? ['rate'] : ['rate', 'rateWithGst'], 'Purchase rate should be a price like 21.00');
     const minPrice = r.minPrice ? rupees(r.minPrice) : null;
     if (r.minPrice && (minPrice === null || minPrice > MAX_PAISE)) fail(['minPrice'], 'Lowest price should be a price like 25.00');
@@ -321,18 +322,24 @@ export async function importRows(t: TenantContext, actor: Actor, input: ImportIn
 }
 
 
-// Header text matches the import screen's column names, so a filled template maps itself.
-const TEMPLATE_COLUMNS: [label: string, width: number][] = [
-  ['Product name', 30], ['Company', 16], ['Salt / composition', 22], ['Strength', 10], ['Category', 18], ['Schedule', 10], ['GST %', 7], ['HSN', 10],
-  ['Barcode', 15], ['Sale unit', 10], ['Base unit', 10], ['Units per sale unit', 10], ['Purchase unit', 11], ['Sale units per purchase unit', 12], ['Storage', 10],
-  ['Has expiry (Yes/No)', 11], ['Batch number', 13], ['Expiry (MM/YY)', 10], ['Quantity (sale units)', 11], ['MRP (per sale unit)', 11], ['Purchase rate (per sale unit)', 13], ['Purchase rate with GST (per sale unit)', 14],
-  ['Sell price (per sale unit)', 12], ['Lowest price (per sale unit)', 13], ['Rack', 8],
+// Header text matches the import screen's column names, so a filled template maps itself ("(optional)" is ignored there).
+// The columns that must be filled come first, in green; every other header says "(optional)".
+type ColKey = keyof Row;
+const COLUMNS: [key: ColKey, label: string, width: number, required?: true][] = [
+  ['name', 'Product name', 30, true], ['batch', 'Batch number', 13, true], ['expiry', 'Expiry (MM/YY)', 10, true], ['quantity', 'Quantity (sale units)', 11, true], ['mrp', 'MRP (per sale unit)', 11, true],
+  ['schedule', 'Schedule', 12], ['saleUnit', 'Sale unit', 12], ['baseUnit', 'Base unit', 12], ['pack', 'Units per sale unit', 12],
+  ['rate', 'Purchase rate (per sale unit)', 14], ['rateWithGst', 'Purchase rate with GST (per sale unit)', 15], ['sellPrice', 'Sell price (per sale unit)', 13], ['minPrice', 'Lowest price (per sale unit)', 14],
+  ['company', 'Company', 16], ['gst', 'GST %', 9], ['rack', 'Rack', 10], ['salt', 'Salt / composition', 22], ['strength', 'Strength', 11], ['category', 'Category', 18],
+  ['hsn', 'HSN', 11], ['barcode', 'Barcode', 15], ['purchaseUnit', 'Purchase unit', 12], ['purchasePack', 'Sale units per purchase unit', 13], ['storage', 'Storage', 11], ['hasExpiry', 'Has expiry (Yes/No)', 12],
 ];
+const headerOf = ([, label, , required]: (typeof COLUMNS)[number]) => (required ? label : `${label} (optional)`);
+export const TEMPLATE_KEYS = COLUMNS.map(([key]) => key);
 
 const ahead = (months: number) => ({ months });
 
-// One sample per kind of thing a pharmacy sells (D59). GST: copy the rate from the supplier's invoice. Expiry is months
-// from today, so the sample never goes stale.
+// One sample per kind of thing a pharmacy sells (D59), written in SAMPLE_KEYS order. GST: copy the rate from the
+// supplier's invoice. Expiry is months from today, so the sample never goes stale.
+const SAMPLE_KEYS: ColKey[] = ['name', 'company', 'salt', 'strength', 'category', 'schedule', 'gst', 'hsn', 'barcode', 'saleUnit', 'baseUnit', 'pack', 'purchaseUnit', 'purchasePack', 'storage', 'hasExpiry', 'batch', 'expiry', 'quantity', 'mrp', 'rate', 'rateWithGst', 'sellPrice', 'minPrice', 'rack'];
 const SAMPLE: (string | number | { months: number })[][] = [
   ['Dolo 650 Tablet', 'Micro Labs', 'Paracetamol', '650 mg', 'Tablet', 'OTC', 5, '30049099', '8901234567890', 'STRIP', 'TABLET', 15, 'BOX', 10, 'Normal', 'Yes', 'DL2409', ahead(10), 30, 33.5, 23.4, '', 33, 32, 'A-2-1'],
   ['Dolo 650 Tablet', 'Micro Labs', 'Paracetamol', '650 mg', 'Tablet', 'OTC', 5, '30049099', '8901234567890', 'STRIP', 'TABLET', 15, 'BOX', 10, 'Normal', 'Yes', 'DL2501', ahead(17), 20, 34, '', 25.2, '', '', 'A-2-1'],
@@ -350,55 +357,58 @@ const SAMPLE: (string | number | { months: number })[][] = [
   ['Pan 40 Tablet', 'Alkem', 'Pantoprazole', '40 mg', 'Tablet', 'H', 5, '30049099', '', 'STRIP', 'TABLET', 15, 'BOX', 10, 'Normal', 'Yes', '', '', '', '', '', '', '', '', 'A-1-3'],
 ];
 
-/** The sample rows with expiry as MM/YY, counted from `now`. */
+/** The sample rows in the template's column order, expiry as MM/YY counted from `now`. */
 export function templateRows(now = new Date()): (string | number)[][] {
-  return SAMPLE.map((r) => r.map((v) => {
-    if (typeof v !== 'object') return v;
-    const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + v.months, 1));
-    return `${String(d.getUTCMonth() + 1).padStart(2, '0')}/${String(d.getUTCFullYear() % 100).padStart(2, '0')}`;
-  }));
+  return SAMPLE.map((r) => {
+    const byKey = new Map(SAMPLE_KEYS.map((k, i) => [k, r[i] ?? ''] as const));
+    return TEMPLATE_KEYS.map((k) => {
+      const v = byKey.get(k) ?? '';
+      if (typeof v !== 'object') return v;
+      const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + v.months, 1));
+      return `${String(d.getUTCMonth() + 1).padStart(2, '0')}/${String(d.getUTCFullYear() % 100).padStart(2, '0')}`;
+    });
+  });
 }
 
 const HOW_TO: [column: string, needed: string, what: string][] = [
   ['Your products (first sheet)', '—', 'Write your products here, one row each (a second batch of the same product = another row), then import this file. Only the first sheet is imported; Sample only shows how.'],
-  ['Header colours', '—', 'Green = must fill. Blue = fill for stock, and for a new product how it is packed (STRIP of 15 TABLET). Grey = leave blank if you don’t have it.'],
-  ['Dropdowns', '—', 'Category, Schedule, GST %, units, Storage, Has expiry and Rack have a list (the arrow in the cell), taken from your shop when you download this file. Added a category, GST rate or rack? Download the file again.'],
+  ['Header colours', '—', 'Green = must fill (the first 5 columns). Every other column says (optional): leave it blank if you don’t have it.'],
+  ['Dropdowns', '—', 'Schedule, units, GST %, Rack, Category, Storage and Has expiry have a list (the arrow in the cell), taken from your shop when you download this file. Added a category, GST rate or rack? Download the file again.'],
   ['Product name', 'Yes', 'As on the pack. The same name twice = another batch of the same product (see Dolo 650 rows).'],
+  ['Batch number', 'Yes (medicines)', 'Printed on the strip or box. A non-medicine may leave it blank — it gets today’s lot number (LOT-YYMMDD).'],
+  ['Expiry (MM/YY)', 'Yes (if it expires)', 'Month and year on the pack, like 08/27. It runs to the end of that month. Blank only for things that never expire (write No under Has expiry).'],
+  ['Quantity (sale units)', 'Yes', 'How many sale units are on the shelf now: 30 = 30 strips, not tablets.'],
+  ['MRP (per sale unit)', 'Yes', 'The MRP printed on one sale unit — GST is already in it, add nothing. Dolo 650: 1 strip = 15 tablets, write the strip’s MRP 33.50, not one tablet’s. MedBox24 works out one tablet (2.23) itself.'],
+  ['Schedule', 'No', 'Pick from the list: OTC (no prescription) · H (prescription) · H1 (doctor + patient on the bill) · X (narcotic) · NON_DRUG (not a medicine). Blank = OTC.'],
+  ['Sale unit · Base unit · Units per sale unit', 'No', 'How you sell and how stock is counted: STRIP of 15 TABLET → STRIP, TABLET, 15. A bottle, bar or can → the same unit twice and 1. Blank = sold as a single PIECE.'],
+  ['Purchase rate (per sale unit)', 'No', 'What you paid for one sale unit (one strip), before GST — the Rate on the supplier’s bill, like 23.40. Blank = no cost counted for this stock until the next purchase brings it.'],
+  ['Purchase rate with GST (per sale unit)', 'No', 'Only if your bill shows the rate with GST: fill this instead of Purchase rate and MedBox24 takes the GST out (24.57 at 5% → 23.40). Fill one of the two, not both.'],
+  ['Sell price (per sale unit)', 'No', 'Only if you sell under the MRP — it changes for the whole product (old stock too) and never goes above a batch’s MRP. Blank = keep it (a new product sells at MRP). Only a product you have + its sell price, stock columns blank = just the new price.'],
+  ['Lowest price (per sale unit)', 'No', 'A price floor for the seller — billing only flags a sale under it, never blocks.'],
   ['Company', 'No', 'Manufacturer.'],
+  ['GST %', 'No', 'Pick one of your rates (Settings → Tax). Copy it from the supplier’s invoice — you decide the right rate; most medicines are 5% since 22 Sep 2025. Blank = the shop’s default.'],
+  ['Rack', 'No', 'Pick one of your racks, or type a new one like A-2-1.'],
   ['Salt / composition · Strength', 'No', 'Helps search by salt and shows similar medicines.'],
   ['Category', 'No', 'Pick one of your categories from the list. Blank = from the base unit (TABLET → Tablet), else FMCG.'],
-  ['Schedule', 'No', 'Pick from the list: OTC (no prescription) · H (prescription) · H1 (doctor + patient on the bill) · X (narcotic) · NON_DRUG (not a medicine). Blank = OTC.'],
-  ['GST %', 'No', 'Pick one of your rates (Settings → Tax). Copy it from the supplier’s invoice — you decide the right rate; most medicines are 5% since 22 Sep 2025. Blank = the shop’s default.'],
   ['HSN · Barcode', 'No', 'HSN 4–8 digits from the invoice. Barcode from the pack (4–32 letters or digits).'],
-  ['Sale unit · Base unit · Units per sale unit', 'For new products', 'Pick the units from the list. How you sell and how stock is counted: STRIP of 15 TABLET → STRIP, TABLET, 15. A bottle, bar or can → the same unit twice and 1.'],
   ['Purchase unit · Sale units per purchase unit', 'No', 'How the supplier sells it: BOX of 10 STRIP → BOX, 10. Blank = same as the sale unit. PACK and PACKET mean the same; the list shows PACK.'],
   ['Storage', 'No', 'Pick from the list: Normal · Cold (fridge 2–8°C, insulin) · Controlled (locked, Schedule X). Blank = Normal.'],
   ['Has expiry (Yes/No)', 'No', 'Pick Yes or No. No for things that never expire (BP monitor, thermometer): expiry is not asked. Blank = Yes.'],
-  ['Batch number', 'Medicines', 'Printed on the strip or box. A non-medicine may leave it blank — it gets today’s lot number (LOT-YYMMDD).'],
-  ['Expiry (MM/YY)', 'If it expires', 'Month and year on the pack, like 08/27. It runs to the end of that month.'],
-  ['Quantity (sale units)', 'With stock', 'How many sale units are on the shelf now: 30 = 30 strips.'],
-  ['MRP · Purchase rate (per sale unit)', 'With stock', 'MRP printed on the pack (GST included) and what you paid per sale unit before GST, like 33.50 and 23.40.'],
-  ['Purchase rate with GST (per sale unit)', 'No', 'Only if your bill shows the rate with GST: fill this instead of Purchase rate and MedBox24 takes the GST out (24.57 at 5% → 23.40). Fill one of the two, not both.'],
-  ['Sell price (per sale unit)', 'No', 'Your selling price when it is under the MRP — it changes for the whole product (old stock too) and never goes above a batch’s MRP. Blank = keep it (a new product sells at MRP). Only a product you have + its sell price, stock columns blank = just the new price.'],
-  ['Lowest price (per sale unit)', 'No', 'A price floor for the seller — billing only flags a sale under it, never blocks.'],
-  ['Rack', 'No', 'Pick one of your racks, or type a new one like A-2-1.'],
   ['Stock columns all blank', '—', 'Adds the product only (see Pan 40). Add its stock later from the product screen or a purchase entry.'],
 ];
 
 /** Columns Excel must keep as typed: 08/27 would turn into a date, a 13-digit barcode into 8.9E+12, HSN 0401 into 401. */
-const AS_TEXT = new Set(['Strength', 'HSN', 'Barcode', 'Batch number', 'Expiry (MM/YY)', 'Rack']);
+const AS_TEXT = new Set<ColKey>(['strength', 'hsn', 'barcode', 'batch', 'expiry', 'rack']);
 const BLANK_ROWS = 1000;
 
-const MUST_FILL = new Set(['Product name']);
-const WITH_STOCK = new Set(['Sale unit', 'Base unit', 'Units per sale unit', 'Batch number', 'Expiry (MM/YY)', 'Quantity (sale units)', 'MRP (per sale unit)', 'Purchase rate (per sale unit)']);
-const headColour = (label: string) => (MUST_FILL.has(label) ? '#8FD3A8' : WITH_STOCK.has(label) ? '#BFDBF7' : '#E7E7E7');
+const headColour = (required?: true) => (required ? '#8FD3A8' : '#E7E7E7');
 const FILL_SHEET = 'Your products';
 const LISTS_SHEET = 'Lists';
 
 type XlsxFeature = NonNullable<NonNullable<Parameters<typeof writeXlsxFile>[1]>['features']>[number];
-interface DropList { title: string; columns: string[]; values: (string | number)[]; strict: boolean; error: string }
+interface DropList { title: string; columns: ColKey[]; values: (string | number)[]; strict: boolean; error: string }
 
-const letterOf = (label: string) => String.fromCharCode(65 + TEMPLATE_COLUMNS.findIndex(([l]) => l === label));
+const letterOf = (key: ColKey) => String.fromCharCode(65 + TEMPLATE_KEYS.indexOf(key));
 
 /** A dropdown on every fill row, its values in the hidden Lists sheet; a strict one refuses anything else typed in. */
 function dropdowns(lists: DropList[]): XlsxFeature {
@@ -407,8 +417,8 @@ function dropdowns(lists: DropList[]): XlsxFeature {
     if (!l.values.length) return [];
     const at = String.fromCharCode(65 + i);
     const errorAttrs = l.strict ? `showErrorMessage="1" errorTitle="Pick from the list" error="${sanitizeAttributeValue(l.error)}"` : 'showErrorMessage="0"';
-    return l.columns.map((label) => {
-      const c = letterOf(label);
+    return l.columns.map((key) => {
+      const c = letterOf(key);
       return `<dataValidation type="list" allowBlank="1" ${errorAttrs} sqref="${c}2:${c}${last}"><formula1>${LISTS_SHEET}!$${at}$2:$${at}$${String(l.values.length + 1)}</formula1></dataValidation>`;
     });
   });
@@ -433,21 +443,21 @@ export async function importTemplate(t: TenantContext, now = new Date()): Promis
     RackModel.find({ shopId: t.shopId, isActive: true }).select('code').sort({ code: 1 }).lean(),
   ]);
   const lists: DropList[] = [
-    { title: 'Category', columns: ['Category'], values: cats.map((c) => c.name), strict: true, error: 'Pick one of your categories. Need another? Ask in Settings → Inventory.' },
-    { title: 'Schedule', columns: ['Schedule'], values: [...SCHEDULE_TYPES], strict: true, error: 'Pick OTC, H, H1, X or NON_DRUG.' },
-    { title: 'GST %', columns: ['GST %'], values: rates.map((r) => r.rate), strict: true, error: 'Pick one of your GST rates. Add a rate in Settings → Tax.' },
-    { title: 'Unit', columns: ['Sale unit', 'Base unit', 'Purchase unit'], values: ALL_UNITS.filter((u) => u !== 'PACKET'), strict: true, error: 'Pick a unit from the list.' },
-    { title: 'Storage', columns: ['Storage'], values: ['Normal', 'Cold', 'Controlled'], strict: true, error: 'Pick Normal, Cold or Controlled.' },
-    { title: 'Has expiry', columns: ['Has expiry (Yes/No)'], values: ['Yes', 'No'], strict: true, error: 'Pick Yes or No.' },
+    { title: 'Category', columns: ['category'], values: cats.map((c) => c.name), strict: true, error: 'Pick one of your categories. Need another? Ask in Settings → Inventory.' },
+    { title: 'Schedule', columns: ['schedule'], values: [...SCHEDULE_TYPES], strict: true, error: 'Pick OTC, H, H1, X or NON_DRUG.' },
+    { title: 'GST %', columns: ['gst'], values: rates.map((r) => r.rate), strict: true, error: 'Pick one of your GST rates. Add a rate in Settings → Tax.' },
+    { title: 'Unit', columns: ['saleUnit', 'baseUnit', 'purchaseUnit'], values: ALL_UNITS.filter((u) => u !== 'PACKET'), strict: true, error: 'Pick a unit from the list.' },
+    { title: 'Storage', columns: ['storage'], values: ['Normal', 'Cold', 'Controlled'], strict: true, error: 'Pick Normal, Cold or Controlled.' },
+    { title: 'Has expiry', columns: ['hasExpiry'], values: ['Yes', 'No'], strict: true, error: 'Pick Yes or No.' },
     // Not strict: a new rack is fine, the import creates the code as typed.
-    { title: 'Rack', columns: ['Rack'], values: racks.map((r) => r.code), strict: false, error: '' },
+    { title: 'Rack', columns: ['rack'], values: racks.map((r) => r.code), strict: false, error: '' },
   ];
   const listRows = Array.from({ length: Math.max(...lists.map((l) => l.values.length)) }, (_, r) => lists.map((l) => { const v = l.values[r]; return v === undefined ? null : { value: v }; }));
-  const head = TEMPLATE_COLUMNS.map(([value]) => ({ value, fontWeight: 'bold' as const, backgroundColor: headColour(value) }));
+  const head = COLUMNS.map((c) => ({ value: headerOf(c), fontWeight: 'bold' as const, backgroundColor: headColour(c[3]) }));
   const text = (value: string | number) => ({ value: String(value), type: String, format: '@' });
-  const columns = TEMPLATE_COLUMNS.map(([, width]) => ({ width }));
-  const blank = TEMPLATE_COLUMNS.map(([label]) => (AS_TEXT.has(label) ? text('') : null));
-  const sample = templateRows(now).map((r) => r.map((v, i) => (AS_TEXT.has(TEMPLATE_COLUMNS[i]?.[0] ?? '') ? text(v) : { value: v })));
+  const columns = COLUMNS.map(([, , width]) => ({ width }));
+  const blank = TEMPLATE_KEYS.map((k) => (AS_TEXT.has(k) ? text('') : null));
+  const sample = templateRows(now).map((r) => r.map((v, i) => (AS_TEXT.has(TEMPLATE_KEYS[i] ?? 'name') ? text(v) : { value: v })));
   const bold = (value: string) => ({ value, fontWeight: 'bold' as const });
   return writeXlsxFile([
     { sheet: FILL_SHEET, data: [head, ...Array.from({ length: BLANK_ROWS }, () => blank)], columns, stickyRowsCount: 1 },

@@ -1,6 +1,6 @@
 // Demo data in the dev database, made through the real API: shop, 5 staff, every kind of product, suppliers, purchase, bills, return.
 // npm run seed:demo — once; npm run seed:demo -- --fresh drops the dev database first (local only).
-import { randomUUID } from 'node:crypto';
+import { randomInt, randomUUID } from 'node:crypto';
 import type { Server } from 'node:http';
 import { Client, SHOP_ORIGIN, type Res } from './lib/harness';
 
@@ -12,8 +12,6 @@ const TEAM = [
   ['stock@medshop.test', 'Ravi Kumar', 'stockKeeper'],
   ['accounts@medshop.test', 'Meera Jain', 'accountant'],
 ] as const;
-// Column order of the Excel template (products.import.ts TEMPLATE_COLUMNS).
-const KEYS = ['name', 'company', 'salt', 'strength', 'category', 'schedule', 'gst', 'hsn', 'barcode', 'saleUnit', 'baseUnit', 'pack', 'purchaseUnit', 'purchasePack', 'storage', 'hasExpiry', 'batch', 'expiry', 'quantity', 'mrp', 'rate', 'minPrice', 'rack'] as const;
 
 const fail = (what: string, r: Res) => new Error(`${what}: ${String(r.status)} ${r.json.error?.code ?? ''} ${r.json.error?.message ?? r.text.slice(0, 300)}`);
 async function ok<T>(what: string, p: Promise<Res>): Promise<T> {
@@ -35,7 +33,7 @@ async function main() {
   const { hashOtp } = await import('../src/utils/crypto.js');
   const { ShopModel } = await import('../src/modules/shops/shop.model.js');
   const { SubscriptionModel } = await import('../src/modules/subscription/subscription.model.js');
-  const { templateRows } = await import('../src/modules/products/products.import.js');
+  const { templateRows, TEMPLATE_KEYS } = await import('../src/modules/products/products.import.js');
 
   await connectDb();
   if (process.argv.includes('--fresh')) {
@@ -55,7 +53,7 @@ async function main() {
   const addr = server.address();
   const base = `http://127.0.0.1:${String(typeof addr === 'object' && addr ? addr.port : 0)}/api/v1`;
   const signIn = async (email: string) => {
-    const code = String(Math.floor(100_000 + Math.random() * 900_000));
+    const code = String(randomInt(100_000, 1_000_000));
     await OtpTokenModel.updateMany({ email, consumedAt: null }, { $set: { consumedAt: new Date() } });
     await OtpTokenModel.create({ audience: 'shop', email, otpHash: await hashOtp(code), maxAttempts: 5, expiresAt: new Date(Date.now() + 10 * 60 * 1000) });
     const c = new Client(base, { origin: SHOP_ORIGIN });
@@ -80,7 +78,7 @@ async function main() {
     await SubscriptionModel.updateOne({ shopId }, { $set: { maxUsers: 10 } });
     process.stdout.write(`Shop ${SHOP}\n`);
 
-    const rows = templateRows().map((r) => Object.fromEntries(KEYS.map((k, i) => [k, r[i] ?? ''])));
+    const rows = templateRows().map((r) => Object.fromEntries(TEMPLATE_KEYS.map((k, i) => [k, r[i] ?? ''])));
     const imp = await ok<{ result: { newProducts: number; stockRows: number } }>('import', owner.post('/products/import', { clientRequestId: randomUUID(), dryRun: false, rows }));
     process.stdout.write(`Products: ${String(imp.result.newProducts)} from ${String(rows.length)} rows (${String(imp.result.stockRows)} with stock)\n`);
     const products = await ok<{ id: string; name: string }[]>('products', owner.get('/products?limit=100'));
