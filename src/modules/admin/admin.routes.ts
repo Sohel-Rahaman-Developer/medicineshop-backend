@@ -15,6 +15,7 @@ import { Types } from 'mongoose';
 import * as svc from './admin.service';
 import { platform } from './platform';
 import * as support from './support';
+import { importLogs, removeImportLogs } from './import-log';
 import { sendFilesZip } from '../attachments/files-zip';
 import { shopAuth, tenantOf } from '../../core/middleware/tenant';
 import { actorOf } from '../user/actor';
@@ -284,6 +285,12 @@ adminRouter.put('/shops/:id/retention', moneyRole, validate({ params: idParams, 
 adminRouter.get('/health', asyncHandler(async (_req: Request, res: Response) => { fetched(res, await svc.health()); }));
 adminRouter.get('/perf', asyncHandler(async (_req: Request, res: Response) => { fetched(res, await perfOverview()); }));
 adminRouter.get('/release', (_req: Request, res: Response) => { fetched(res, { ...release(), notes: CHANGELOG }); });
+
+// D132: every shop's imports as counts and our own messages; whoever acts on shops deletes them once fixed.
+const importsQuery = z.object({ cursor: z.string().max(400).optional(), limit: z.coerce.number().int().min(1).max(100).default(30), problems: z.enum(['1']).optional(), shopId: objectId.optional() }).strict();
+adminRouter.get('/imports', validate({ query: importsQuery }), asyncHandler(async (req: Request, res: Response) => { const q = req.query as unknown as { cursor?: string; limit: number; problems?: '1'; shopId?: string }; const r = await importLogs({ ...q, problems: q.problems === '1' }); fetched(res, r.items, r.meta); }));
+adminRouter.delete('/imports/:id', shopsRole, validate({ params: idParams }), asyncHandler(async (req: Request, res: Response) => { sent(res, await removeImportLogs(adminOf(req), { id: (req.params as { id: string }).id }, req.ip), 'Import record deleted'); }));
+adminRouter.delete('/shops/:id/imports', shopsRole, validate({ params: idParams }), asyncHandler(async (req: Request, res: Response) => { const r = await removeImportLogs(adminOf(req), { shopId: (req.params as { id: string }).id }, req.ip); sent(res, r, `${String(r.deleted)} import records deleted`); }));
 
 // SANDBOX A16: support asks, the owner decides in the shop app, then read-only reports for the hours given.
 adminRouter.post('/shops/:id/support', shopsRole, validate({ params: idParams, body: z.object({ hours: z.union([z.literal(1), z.literal(4), z.literal(24)]), reason }).strict() }), asyncHandler(async (req: Request, res: Response) => { const b = req.body as { hours: number; reason: string }; sent(res, await support.request(adminOf(req), (req.params as { id: string }).id, b.hours, b.reason, req.ip), 'Request sent to the owner'); }));

@@ -12,6 +12,19 @@ export interface ReleaseNote {
 
 export const CHANGELOG: ReleaseNote[] = [
   {
+    version: '1.81.0',
+    date: '2026-12-31',
+    title: 'Admin sees every shop’s imports: worked or stuck, and the message the shop saw',
+    shop: [],
+    admin: [
+      'Imports (under Shops): every product Excel, supplier bill and old-sales import a shop runs — checked, saved or read — with rows, rows with errors and warnings, and whether it saved.',
+      'Each record shows the messages the shop saw, how many times each; a file stopped as a whole shows its message and column. Product names, file names and row values are never kept — a name in a message shows as {name}.',
+      'Problems only, one shop’s imports (Imports button on a shop’s page), Delete one record or all of a shop’s once fixed (support and super; in the admin audit). Records go by themselves after 90 days.',
+      'Overview: Import problems in the last 24 hours, and how many shops — tap to open them.',
+    ],
+    api: ['GET /admin/imports (problems=1, shopId), DELETE /admin/imports/:id, DELETE /admin/shops/:id/imports; overview.importProblems { runs, shops }.'],
+  },
+  {
     version: '1.80.1',
     date: '2026-12-31',
     title: 'Excel import takes long Ayurvedic compositions and reads Excel’s 1931 expiry as 2031',

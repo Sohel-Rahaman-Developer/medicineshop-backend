@@ -62,6 +62,8 @@ export const errorHandler: ErrorRequestHandler = (thrown, req, res, _next) => {
   }
   else logger.warn(log, 'Request rejected');
 
+  // In English, before translation: the import log (D132) keeps the message the person saw.
+  res.locals.failed = { status, message, details };
   const lang = langOf(req);
   if (Array.isArray(details)) details = sayNotes(lang, details).map((d: unknown) => (d && typeof d === 'object' && 'message' in d && typeof d.message === 'string' ? { ...d, message: translate(lang, d.message) } : d));
   res.status(status).json({

@@ -13,6 +13,7 @@ import { productsXlsx } from '../exports/exports.service';
 import { actorOf } from '../user/actor';
 import { importProgress, importRows, importSchema, importTemplate, type ImportInput } from './products.import';
 import { addWithStock } from './products.add';
+import { noteImport, watchImport } from '../admin/import-log';
 import { gridQuerySchema, gridRows, gridSaveSchema, saveGrid, type GridQuery, type GridSave } from './products.grid';
 import * as svc from './products.service';
 import { activeSchema, createProductSchema, listQuerySchema, pricesSchema, updateProductSchema, type CreateProductInput, type ListQuery, type PricesInput, type UpdateProductInput } from './products.validation';
@@ -111,9 +112,11 @@ productsRouter.post(
   '/import',
   requirePermission('products', 'create'),
   requirePermission('stock', 'create'),
+  watchImport('products', (b) => ((b as { dryRun?: boolean }).dryRun ? 'check' : 'save')),
   validate({ body: importSchema }),
   asyncHandler(async (req: Request, res: Response) => {
     const out = await importRows(tenantOf(req), await actorOf(req), req.body as ImportInput, req.ip);
+    noteImport(res, out);
     if (out.saved) sent(res, out, `${String(out.summary.rows)} rows imported`);
     else fetched(res, sayNotes(langOf(req), out));
   }),

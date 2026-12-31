@@ -71,6 +71,17 @@ async function main() {
     await emit(shop._id, { key: `SUPPORT_ACCESS:${String(d._id)}`, type: 'SUPPORT_ACCESS', priority: 'high', title: 'MedBox24 support asks to look at your shop for 4 h', body: 'Approve or deny in Settings → Support access.', route: '/settings/support', roles: ['owner'] });
   };
 
+  const { ImportLogModel } = await import('../src/modules/admin/import-log.js');
+  /** Console suite (D132): one stuck product check and one clean save for the named shop. */
+  const seedImportLog = async (b: { shopName?: string }) => {
+    const shop = await ShopModel.findOne({ name: b.shopName }).lean();
+    if (!shop) throw new Error('shop not found');
+    await ImportLogModel.create([
+      { shopId: shop._id, kind: 'products', step: 'save', ok: true, status: 200, rows: 2, saved: true, kb: 1 },
+      { shopId: shop._id, kind: 'products', step: 'check', ok: false, status: 200, rows: 3, errorRows: 1, warningRows: 1, kb: 2, problems: [{ text: 'Salt / composition is at most 500 characters', level: 'error', count: 1 }, { text: 'Already expired — it will not sell', level: 'warning', count: 1 }] },
+    ]);
+  };
+
   const { SessionModel } = await import('../src/modules/auth/models/session.model.js');
   const { UserModel } = await import('../src/modules/user/user.model.js');
   /** PIN suite (D60): pretend this person's devices have been idle for so many minutes. */
@@ -215,7 +226,7 @@ async function main() {
   const lastMail = async (b: { email: string }) => (await EmailJobModel.findOne({ to: b.email }).sort({ _id: -1 }).lean())?.text ?? '';
 
   const helper = http.createServer((req, res) => {
-    if (req.method !== 'POST' || !['/otp', '/admin', '/support', '/idle', '/ai', '/chat', '/demo', '/plan', '/mail', '/category', '/field', '/field-otp', '/web', '/whatsapp', '/domain', '/backdate', '/ai-next', '/blog', '/fill-lists', '/fill-blog'].includes(req.url ?? '')) {
+    if (req.method !== 'POST' || !['/otp', '/admin', '/support', '/idle', '/ai', '/chat', '/demo', '/plan', '/mail', '/category', '/field', '/field-otp', '/web', '/whatsapp', '/domain', '/backdate', '/ai-next', '/blog', '/fill-lists', '/fill-blog', '/import-log'].includes(req.url ?? '')) {
       res.writeHead(404).end();
       return;
     }
@@ -236,7 +247,7 @@ async function main() {
         );
         return;
       }
-      (req.url === '/fill-lists' ? fillLists(body.shopName ?? '') : req.url === '/fill-blog' ? fillBlog() : req.url === '/blog' ? seedBlog(body) : req.url === '/backdate' ? seedBackdate({ shopName: body.shopName, days: body.days }) : req.url === '/domain' ? seedDomain(body) : req.url === '/web' ? seedWeb(body) : req.url === '/whatsapp' ? seedWhatsapp(body) : req.url === '/field' ? seedField(body) : req.url === '/field-otp' ? h.seedOtp(body.email, body.code, 'field') : req.url === '/category' ? seedCategory({ shopName: body.shopName, name: body.name }) : req.url === '/plan' ? seedPlan(body) : req.url === '/demo' ? seedDemo(body) : req.url === '/chat' ? seedChat() : req.url === '/ai' ? seedAi(body) : req.url === '/admin' ? seedAdmin(body) : req.url === '/support' ? seedSupport(body) : req.url === '/idle' ? seedIdle(body) : h.seedOtp(body.email, body.code)).then(
+      (req.url === '/import-log' ? seedImportLog(body) : req.url === '/fill-lists' ? fillLists(body.shopName ?? '') : req.url === '/fill-blog' ? fillBlog() : req.url === '/blog' ? seedBlog(body) : req.url === '/backdate' ? seedBackdate({ shopName: body.shopName, days: body.days }) : req.url === '/domain' ? seedDomain(body) : req.url === '/web' ? seedWeb(body) : req.url === '/whatsapp' ? seedWhatsapp(body) : req.url === '/field' ? seedField(body) : req.url === '/field-otp' ? h.seedOtp(body.email, body.code, 'field') : req.url === '/category' ? seedCategory({ shopName: body.shopName, name: body.name }) : req.url === '/plan' ? seedPlan(body) : req.url === '/demo' ? seedDemo(body) : req.url === '/chat' ? seedChat() : req.url === '/ai' ? seedAi(body) : req.url === '/admin' ? seedAdmin(body) : req.url === '/support' ? seedSupport(body) : req.url === '/idle' ? seedIdle(body) : h.seedOtp(body.email, body.code)).then(
         () => res.writeHead(204).end(),
         (err: unknown) => res.writeHead(500).end(String(err)),
       );

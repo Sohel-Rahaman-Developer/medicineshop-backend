@@ -13,6 +13,7 @@ import { actorOf } from '../user/actor';
 import { aiReadSchema, readWithAi, type AiReadInput } from '../ai/bill-ai';
 import { billImportSchema, billPreviewSchema, billReadSchema, importBill, previewBill, readAndPreview, type BillImportInput, type BillPreviewInput, type BillReadInput } from './bill-import';
 import * as svc from './purchases.service';
+import { noteImport, watchImport } from '../admin/import-log';
 import {
   cancelSchema,
   candidatesSchema,
@@ -91,6 +92,7 @@ purchasesRouter.post(
   create,
   billImport,
   requirePermission('products', 'create'),
+  watchImport('bill', 'save'),
   validate({ body: billImportSchema }),
   asyncHandler(async (req: Request, res: Response) => {
     const { result, replayed } = await importBill(tenantOf(req), await actorOf(req), req.body as BillImportInput, req.ip);
@@ -105,9 +107,12 @@ purchasesRouter.post(
   '/import/read',
   create,
   billImport,
+  watchImport('bill', 'read'),
   validate({ body: billReadSchema }),
   asyncHandler(async (req: Request, res: Response) => {
-    fetched(res, sayNotes(langOf(req), await readAndPreview(tenantOf(req), req.body as BillReadInput)));
+    const out = await readAndPreview(tenantOf(req), req.body as BillReadInput);
+    noteImport(res, out);
+    fetched(res, sayNotes(langOf(req), out));
   }),
 );
 
@@ -117,9 +122,12 @@ purchasesRouter.post(
   create,
   billImport,
   needFeature('ai'),
+  watchImport('bill', 'read-ai'),
   validate({ body: aiReadSchema }),
   asyncHandler(async (req: Request, res: Response) => {
-    fetched(res, sayNotes(langOf(req), await readWithAi(tenantOf(req), await actorOf(req), req.body as AiReadInput)));
+    const out = await readWithAi(tenantOf(req), await actorOf(req), req.body as AiReadInput);
+    noteImport(res, out);
+    fetched(res, sayNotes(langOf(req), out));
   }),
 );
 

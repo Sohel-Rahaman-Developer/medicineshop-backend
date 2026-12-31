@@ -27,6 +27,7 @@ import { signalSummary } from '../../services/monitor';
 import { WebhookEventModel } from '../subscription/billing.model';
 import { SUBSCRIPTION_STATUSES, SubscriptionModel, statusAt, statusFilter, type SubscriptionStatus } from '../subscription/subscription.model';
 import { UserModel } from '../user/user.model';
+import { importProblems24h } from './import-log';
 import { ADMIN_ROLES, AdminAuditModel, AdminUserModel, PlatformSettingsModel, type AdminRole } from './admin.model';
 import type { AdminActor } from './admin-auth';
 import { forgetPlatform, platform } from './platform';
@@ -46,13 +47,14 @@ export async function overview(now = new Date()) {
   // The demo shop is not a customer; `soon` = live now and over within 7 days.
   const real = (f: Record<string, unknown>) => ({ $and: [{ planCode: { $ne: 'demo' } }, f] });
   const soon = { planCode: { $ne: 'demo' }, status: { $ne: 'cancelled' }, endDate: { $gt: now, $lt: new Date(now.getTime() + 7 * DAY) } } as const;
-  const [shops, statuses, endingSoon, ending, paid, failed] = await Promise.all([
+  const [shops, statuses, endingSoon, ending, paid, failed, imports] = await Promise.all([
     ShopModel.countDocuments({ demo: { $ne: true } }),
     Promise.all(SUBSCRIPTION_STATUSES.map((s) => SubscriptionModel.countDocuments(real(statusFilter(s, now))).setOptions(ALL))),
     SubscriptionModel.countDocuments(soon).setOptions(ALL),
     SubscriptionModel.find(soon).setOptions(ALL).sort({ endDate: 1 }).limit(8).select('shopId status planCode endDate').lean(),
     SubscriptionPaymentModel.aggregate<{ total: number; n: number }>([{ $match: { status: 'paid', paidAt: { $gte: new Date(now.getTime() - 30 * DAY) } } }, { $group: { _id: null, total: { $sum: '$amount' }, n: { $sum: 1 } } }]),
     SubscriptionPaymentModel.countDocuments({ status: 'failed', createdAt: { $gte: new Date(now.getTime() - 7 * DAY) } }),
+    importProblems24h(now),
   ]);
   const by = Object.fromEntries(SUBSCRIPTION_STATUSES.map((s, i) => [s, statuses[i] ?? 0]));
   // 30 IST days, oldest first: money in and new shops per day, for the overview chart.
@@ -78,6 +80,7 @@ export async function overview(now = new Date()) {
     paid30: paid[0]?.total ?? 0,
     payments30: paid[0]?.n ?? 0,
     failed7: failed,
+    importProblems: imports,
     trend,
     recent: recent.map((r) => ({ id: String(r._id), shopId: String(r.shopId), shopName: name(recentNames, r.shopId), planName: r.planName, amount: r.amount, invoiceNumber: r.invoiceNumber ?? null, paidAt: r.paidAt ?? null })),
     ending: ending.map((e) => ({ shopId: String(e.shopId), shopName: name(endingNames, e.shopId), status: statusAt(e, now), endDate: e.endDate })),

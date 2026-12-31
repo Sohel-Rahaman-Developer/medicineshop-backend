@@ -344,6 +344,8 @@ const COLUMNS: [key: ColKey, label: string, width: number, required?: true][] = 
 ];
 const headerOf = ([, label, , required]: (typeof COLUMNS)[number]) => (required ? label : `${label} (optional)`);
 export const TEMPLATE_KEYS = COLUMNS.map(([key]) => key);
+/** Our own column names, safe to keep when a row error is logged for the platform (D132). */
+export const COLUMN_LABELS: readonly string[] = [...LONG_TEXT.map(([, l]) => l), ...COLUMNS.map(([, l]) => l)];
 
 const ahead = (months: number) => ({ months });
 

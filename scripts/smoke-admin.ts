@@ -469,6 +469,40 @@ async function main() {
   const cleared = await other.c.del('/admin/me/pin');
   check('remove the PIN → hasPin false, audited', cleared.status === 200 && !data<{ hasPin: boolean }>(cleared).hasPin && Boolean(await AdminAuditModel.exists({ adminUserId: lenaId, action: 'pin_cleared' })));
 
+  section('10b. Import log (D132): counts and our messages, never the shop’s data');
+  const { ImportLogModel } = await import('../src/modules/admin/import-log.js');
+  const herbs = Array.from({ length: 25 }, (_, i) => `Shuddha Herb ${String(i)}`).join(', ');
+  const rowsIn = [
+    { name: 'Long Salt Vati', salt: herbs, batch: 'IL1', expiry: '02/31', quantity: '10', mrp: '2.80' },
+    { name: 'Too Long Salt Vati', salt: 'x'.repeat(501), batch: 'IL2', expiry: '02/31', quantity: '10', mrp: '3' },
+    { name: 'Secret Neighbour Churna', batch: 'IL3', expiry: '1936-10', quantity: '5', mrp: '4' },
+  ];
+  const logSettle = () => new Promise((r) => setTimeout(r, 150));
+  const pre1 = await owner.post('/products/import', { clientRequestId: crypto.randomUUID(), dryRun: true, rows: rowsIn });
+  const tooMany = await owner.post('/products/import', { clientRequestId: crypto.randomUUID(), dryRun: true, rows: Array.from({ length: 201 }, (_, i) => ({ name: `Bulk ${String(i)}`, batch: 'B1', expiry: '12/30', quantity: '1', mrp: '1' })) });
+  const save1 = await owner.post('/products/import', { clientRequestId: crypto.randomUUID(), dryRun: false, rows: [rowsIn[0], rowsIn[2]] });
+  const billBad = await owner.post('/purchases/import/read', {});
+  await logSettle();
+  type LogRow = { id: string; shopId: string; shopName: string; kind: string; step: string; ok: boolean; status: number; rows: number; errorRows: number; warningRows: number; saved: boolean; message: string; fields: string[]; problems: { text: string; level: string; count: number }[] };
+  const logs = data<LogRow[]>(await root.get(`/admin/imports?shopId=${shopId}`));
+  const [lBill, lSave, lMany, lPre] = logs;
+  check('preview with one too-long salt: 3 rows, 1 error row, the message with our column name', pre1.status === 200 && lPre?.kind === 'products' && lPre.step === 'check' && !lPre.ok && lPre.rows === 3 && lPre.errorRows === 1 && lPre.problems.some((p) => p.text === 'Salt / composition is at most 500 characters' && p.level === 'error' && p.count === 1) && lPre.shopName === 'Shri Ram Medical Store', JSON.stringify(lPre));
+  check('201 rows: the whole-file 422 is logged with its message and field', tooMany.status === 422 && lMany?.status === 422 && !lMany.ok && lMany.message === 'Some of the details are not valid' && lMany.fields.includes('rows') && lMany.problems.some((p) => p.text === 'Send at most 200 rows at a time'), JSON.stringify(lMany));
+  check('a clean save: ok, saved, 2 rows', save1.status === 200 && lSave?.step === 'save' && lSave.ok && lSave.saved && lSave.rows === 2 && lSave.errorRows === 0, `${code(save1)} ${JSON.stringify(lSave)}`);
+  check('a supplier bill that could not be read is logged too', billBad.status === 422 && lBill?.kind === 'bill' && lBill.step === 'read' && !lBill.ok, `${code(billBad)} ${JSON.stringify(lBill)}`);
+  const logJson = JSON.stringify(await ImportLogModel.find({ shopId }).lean());
+  check('no product name, salt or file value is stored', !/Salt Vati|Neighbour|Shuddha Herb|Bulk 1|xxxxx/.test(logJson), logJson.slice(0, 300));
+  const onlyBad = data<LogRow[]>(await root.get('/admin/imports?problems=1'));
+  check('“Problems only” leaves the clean save out', onlyBad.length === 3 && onlyBad.every((r) => !r.ok));
+  const ovI = data<{ importProblems: { runs: number; shops: number } }>(await root.get('/admin/overview'));
+  check('overview: 3 import problems in 24 h, 1 shop', ovI.importProblems.runs === 3 && ovI.importProblems.shops === 1, JSON.stringify(ovI.importProblems));
+  check('accounts can read the log but not delete it → 403', (await amit.get('/admin/imports')).status === 200 && (await amit.del(`/admin/imports/${lPre?.id ?? ''}`)).status === 403);
+  const delOne = await root.del(`/admin/imports/${lPre?.id ?? ''}`);
+  check('delete one record → gone, in the admin audit', delOne.status === 200 && data<{ deleted: number }>(delOne).deleted === 1 && (await ImportLogModel.countDocuments({ shopId })) === 3 && Boolean(await AdminAuditModel.exists({ action: 'import_log_delete', shopId, text: 'deleted 1 import record' })), code(delOne));
+  const delShop = await root.del(`/admin/shops/${shopId}/imports`);
+  check('delete the shop’s records → none left', delShop.status === 200 && data<{ deleted: number }>(delShop).deleted === 3 && (await ImportLogModel.countDocuments({ shopId })) === 0, code(delShop));
+  check('an unknown record → 404', (await root.del(`/admin/imports/${new Types.ObjectId().toHexString()}`)).status === 404);
+
   section('11. Team and sessions');
   const team = data<{ id: string; email: string }[]>(await root.get('/admin/team'));
   const saraId = team.find((u) => u.email === 'sara@medshop.test')?.id ?? '';

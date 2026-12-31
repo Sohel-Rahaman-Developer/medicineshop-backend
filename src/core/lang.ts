@@ -40,6 +40,28 @@ function fill(parts: string[], text: string): string[] | null {
   return at < 0 ? null : vals;
 }
 const PATTERNS: Record<Exclude<Lang, 'en'>, Pattern[]> = { hi: compile(BOOKS.hi), bn: compile(BOOKS.bn), ta: compile(BOOKS.ta), te: compile(BOOKS.te) };
+// The English keys themselves, so a shown message can be cut back to its template.
+const KEYS = new Set(BOOKS.hi.keys());
+const SHAPES = compile(new Map([...KEYS].map((k) => [k, k])));
+const PLAIN_NUMBER = /^[\d.,\s%₹-]+$/;
+
+/** A shown message with the shop's own data taken out: "Crocin is deactivated" → "{name} is deactivated"; our words and numbers stay. */
+export function shapeOf(text: string, ours: ReadonlySet<string> = new Set(), depth = 0): string {
+  if (!text || KEYS.has(text)) return text;
+  for (const p of SHAPES) {
+    if (depth && p.parts.join('').length < 8) continue;
+    const m = fill(p.parts, text);
+    if (!m) continue;
+    const vals = new Map(p.names.map((n, i) => [n, m[i] ?? '']));
+    return p.to.replace(/\{(\w+)\}/g, (all, n: string) => {
+      const v = vals.get(n) ?? '';
+      return KEYS.has(v) || ours.has(v) || PLAIN_NUMBER.test(v) ? v : all;
+    });
+  }
+  const pieces = text.split(' — ');
+  if (!depth && pieces.length > 1) return pieces.map((x) => shapeOf(x, ours, 1)).join(' — ');
+  return depth ? '…' : '(a message that is not in the word list)';
+}
 
 /** Marks an English piece that goes inside a shown message, so check-words lists it; the message translates it in place. */
 export const part = (text: string) => text;

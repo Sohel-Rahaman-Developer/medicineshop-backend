@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Types } from 'mongoose';
-import { sayNotes, translate } from '../../src/core/lang';
+import { sayNotes, shapeOf, translate } from '../../src/core/lang';
 import { inviteEmail, otpEmail } from '../../src/services/email-templates';
 import hi from '../../src/content/words/hi.json';
 import ta from '../../src/content/words/ta.json';
@@ -61,4 +61,15 @@ void test('v1.74: Tamil and Telugu — messages, filled-in pieces, every placeho
   const taOtp = otpEmail('482913', 10, 'ta');
   assert.match(taOtp.html, /<html lang="ta">/);
   assert.match(taOtp.text, /இது 10 நிமிடங்கள் வேலை செய்யும்\./);
+});
+
+void test('D132 import log: a shown message keeps our words and numbers, never the shop\u2019s own text', () => {
+  const ours = new Set(['Salt / composition']);
+  assert.equal(shapeOf('Calpol 500 is deactivated'), '{name} is deactivated');
+  assert.equal(shapeOf('Salt / composition is at most 500 characters', ours), 'Salt / composition is at most 500 characters');
+  assert.equal(shapeOf('Salt / composition is at most 500 characters'), '{label} is at most 500 characters');
+  assert.equal(shapeOf('Some of the details are not valid'), 'Some of the details are not valid');
+  assert.equal(shapeOf('Ram Kumar owes 300'), '(a message that is not in the word list)');
+  assert.equal(shapeOf('Calpol — Expiry should look like 12/26 or 12/2026'), '… — Expiry should look like 12/26 or 12/2026');
+  assert.doesNotMatch(shapeOf('Category “Ayurveda Special” doesn’t exist — ask for it in Settings → Inventory (MedBox24 adds it for every shop) or leave it blank'), /Ayurveda Special/);
 });
