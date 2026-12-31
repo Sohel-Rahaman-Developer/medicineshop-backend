@@ -20,8 +20,10 @@ import { ProductModel, SCHEDULE_TYPES } from './product.model';
 import { inr } from '../../utils/money';
 import { ratesOf } from '../tax/tax.service';
 import { duplicateOf, saltKeyOf, searchKeyOf, sellChange } from './products.service';
+import { TEXT_MAX } from './products.validation';
 
-const cell = z.union([z.string().max(200), z.number()]).optional().transform((v) => (v === undefined ? '' : String(v).trim().replace(/\s+/g, ' ')));
+// Long text is a row error (TEXT_MAX) so the rest of the file still shows; this cap only stops junk.
+const cell = z.union([z.string().max(2000), z.number()]).optional().transform((v) => (v === undefined ? '' : String(v).trim().replace(/\s+/g, ' ')));
 
 const rowSchema = z
   .object({
@@ -38,21 +40,25 @@ export type ImportInput = z.infer<typeof importSchema>;
 type Row = z.infer<typeof rowSchema>;
 
 const CATEGORY_BY_BASE: Record<string, string> = { TABLET: 'Tablet', CAPSULE: 'Capsule', BOTTLE: 'Syrup', VIAL: 'Injection', TUBE: 'Ointment', GM: 'Ayurvedic' };
+const LONG_TEXT: [keyof typeof TEXT_MAX, string][] = [['name', 'Product name'], ['company', 'Company'], ['salt', 'Salt / composition'], ['strength', 'Strength']];
 const MAX_PAISE = 1_000_000_000;
 const MAX_QTY = 10_000_000;
+
+// Excel reads a typed 02/31 as 1931 (two-digit years 30–99 go to the 1900s); no expiry is ever in that range.
+const centuryFix = (year: number) => (year >= 1930 && year <= 1999 ? year + 100 : year);
 
 /** "12/26", "12/2026", "12-2026" or "2026-12" → month end IST. */
 function parseExpiry(v: string): Date | null {
   let m = /^(\d{1,2})[/-](\d{2}|\d{4})$/.exec(v);
   if (m) {
     const month = Number(m[1]);
-    const year = m[2]?.length === 2 ? 2000 + Number(m[2]) : Number(m[2]);
+    const year = m[2]?.length === 2 ? 2000 + Number(m[2]) : centuryFix(Number(m[2]));
     return month >= 1 && month <= 12 ? monthEndIST(year, month) : null;
   }
   m = /^(\d{4})-(\d{1,2})$/.exec(v);
   if (m) {
     const month = Number(m[2]);
-    return month >= 1 && month <= 12 ? monthEndIST(Number(m[1]), month) : null;
+    return month >= 1 && month <= 12 ? monthEndIST(centuryFix(Number(m[1])), month) : null;
   }
   return null;
 }
@@ -109,6 +115,10 @@ async function plan(t: TenantContext, rows: Row[], session?: ClientSession): Pro
       bad.push(keys);
     };
     if (!r.name) fail(['name'], 'Product name is missing');
+    for (const [key, label] of LONG_TEXT) {
+      const max = TEXT_MAX[key];
+      if (r[key].length > max) fail([key], `${label} is at most ${String(max)} characters`);
+    }
     const known = byName.get(r.name.toLowerCase());
     if (known && !known.isActive) fail(['name'], `${known.name} is deactivated`);
 

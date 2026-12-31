@@ -8,6 +8,9 @@ import { taxRate } from '../tax/tax.validation';
 const MAX_QTY = 10_000_000;
 const optional = (max: number) => z.string().trim().max(max).default('');
 
+/** Longest text a product keeps; the Excel import checks the same, so an imported product always saves again. */
+export const TEXT_MAX = { name: 120, company: 80, salt: 500, strength: 40 } as const;
+
 export const rackCode = z
   .string()
   .trim()
@@ -33,10 +36,10 @@ export const unitsSchema = z
 
 const fields = {
   // "Pan  40" is "Pan 40": extra spaces never make a second product.
-  name: z.string().trim().min(2, 'Give the product a name').max(120).transform((v) => v.replace(/\s+/g, ' ')),
-  company: optional(80),
-  salt: optional(120),
-  strength: optional(40),
+  name: z.string().trim().min(2, 'Give the product a name').max(TEXT_MAX.name).transform((v) => v.replace(/\s+/g, ' ')),
+  company: optional(TEXT_MAX.company),
+  salt: optional(TEXT_MAX.salt),
+  strength: optional(TEXT_MAX.strength),
   categoryId: objectId,
   scheduleType: z.enum(SCHEDULE_TYPES),
   storageType: z.enum(STORAGE_TYPES),

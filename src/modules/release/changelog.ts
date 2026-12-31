@@ -12,6 +12,19 @@ export interface ReleaseNote {
 
 export const CHANGELOG: ReleaseNote[] = [
   {
+    version: '1.80.1',
+    date: '2026-12-31',
+    title: 'Excel import takes long Ayurvedic compositions and reads Excel’s 1931 expiry as 2031',
+    shop: [
+      'Salt / composition takes up to 500 characters, on Add product and in the Excel import, so long Ayurvedic formulas fit whole.',
+      'A cell that is too long (name, company, composition, strength) shows as an error on its own row; the rest of the file still previews.',
+      'Expiry that Excel turned into a 1900s date (a typed 02/31 saved as 1931) is read as 2031, so those medicines are not marked expired.',
+      '200 rows with long compositions now go through in one go.',
+    ],
+    admin: [],
+    api: [],
+  },
+  {
     version: '1.80.0',
     date: '2026-12-23',
     title: 'Add product asks only what is on the shelf; prices say what to type',

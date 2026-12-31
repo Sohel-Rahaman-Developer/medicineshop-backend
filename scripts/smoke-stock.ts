@@ -381,6 +381,25 @@ async function main() {
   check('Dolo got batch DL2501 (150 tablets)', (await BatchModel.findOne({ shopId: shop1, batchNumber: 'DL2501' }).lean())?.quantity === 150);
   check('cashier can’t import → 403', (await cashier.post('/products/import', { clientRequestId: randomUUID(), dryRun: true, rows })).status === 403);
   check('201 rows → 422', (await owner.post('/products/import', { clientRequestId: randomUUID(), dryRun: true, rows: Array.from({ length: 201 }, () => rows[0]) })).status === 422);
+  // 31 Dec: an Ayurvedic shop's file — long compositions, and Excel turning a typed 02/31 into 1931.
+  const longSalt = Array.from({ length: 25 }, (_, i) => `Shuddha Herb ${String(i)}`).join(', ');
+  const ayur = [
+    { name: 'Long Salt Vati', salt: longSalt, saleUnit: 'TABLET', baseUnit: 'TABLET', pack: '1', category: 'Ayurvedic', gst: '5', batch: 'AY1', expiry: '1931-02', quantity: '10', mrp: '2.80' },
+    { name: 'Too Long Salt Vati', salt: 'x'.repeat(501), batch: 'AY2', expiry: '02/31', quantity: '10', mrp: '3' },
+    { name: 'Fine Neighbour Churna', batch: 'AY3', expiry: '10/1936', quantity: '5', mrp: '4' },
+  ];
+  const ay = await owner.post('/products/import', { clientRequestId: randomUUID(), dryRun: true, rows: ayur });
+  const ayr = data<{ rows: { errors: string[]; bad: string[][]; warnings: string[] }[] }>(ay).rows;
+  check(`a ${String(longSalt.length)}-character composition imports; 501 is only that row’s error (salt marked), not a 422 for the file`, ay.status === 200 && longSalt.length > 200 && longSalt.length <= 500 && ayr[0]?.errors.length === 0 && ayr[1]?.errors.join() === 'Salt / composition is at most 500 characters' && ayr[1].bad.join() === 'salt' && ayr[2]?.errors.length === 0, `${code(ay)} ${JSON.stringify(ayr)}`);
+  check('Excel’s 1931 / a typed 10/1936 are 2031 / 2036 — never “already expired”', ayr.every((r) => !r.warnings.some((w) => w.startsWith('Already expired'))), JSON.stringify(ayr.map((r) => r.warnings)));
+  const ays = await owner.post('/products/import', { clientRequestId: randomUUID(), dryRun: false, rows: [ayur[0], ayur[2]] });
+  const ay1 = await BatchModel.findOne({ shopId: shop1, batchNumber: 'AY1' }).lean();
+  const ay3 = await BatchModel.findOne({ shopId: shop1, batchNumber: 'AY3' }).lean();
+  check('…saved with expiry Feb 2031 and Oct 2036', ays.status === 200 && ay1?.expiryDate.getTime() === monthEndIST(2031, 2).getTime() && ay3?.expiryDate.getTime() === monthEndIST(2036, 10).getTime(), `${code(ays)} ${String(ay1?.expiryDate.toISOString())} ${String(ay3?.expiryDate.toISOString())}`);
+  check('the product form takes the same 500-character composition (an imported product saves again); 501 → 422', (await owner.post('/products', product({ name: 'Form Salt Vati', salt: 'y'.repeat(500), barcode: '' }))).status === 201 && (await owner.post('/products', product({ name: 'Form Salt Vati 2', salt: 'y'.repeat(501), barcode: '' }))).status === 422);
+  const longRows = { clientRequestId: randomUUID(), dryRun: true, rows: Array.from({ length: 200 }, (_, i) => ({ name: `Bulk Ayur ${String(i)}`, salt: 'z'.repeat(480), batch: `BA${String(i)}`, expiry: '12/30', quantity: '1', mrp: '5' })) };
+  const bk = await owner.post('/products/import', longRows);
+  check(`200 rows with long compositions (${String(Math.round(Buffer.byteLength(JSON.stringify(longRows)) / 1024))} KB, past the usual 100 KB) are read`, bk.status === 200 && Buffer.byteLength(JSON.stringify(longRows)) > 100 * 1024, code(bk));
 
   // Every kind of shop item (D59): product-only rows, devices without expiry, lots, lowest price, purchase pack, cold storage.
   const tpl = await owner.get('/products/import/template');

@@ -70,6 +70,8 @@ const AI_BILL_PATH = /^\/(purchases\/import\/ai|ai\/listen)$/;
 const BRAND_PATH = /^\/(admin\/brand|shop\/logo)$/;
 // D115: a blog post (the editor's document) and its pictures.
 const BLOG_PATH = /^\/admin\/blog\/(?:posts|posts\/[a-f0-9]{24}|images)$/;
+// 200 Excel rows with long Ayurvedic compositions pass 100 KB; the photo ceiling still sits under Nginx's 1 MB.
+const ROWS_PATH = /^\/products\/import$/;
 // Routes that build a PDF or an Excel file.
 const FILE_PATH = /\/(export|pdf|invoice|template|credit-notes\/[^/]+)$/;
 
@@ -128,7 +130,7 @@ export function createApp() {
   const photoJson = express.json({ limit: '850kb' });
   const aiJson = express.json({ limit: '6mb' });
   app.use(env.API_PREFIX, (req, res, next) => {
-    if (PHOTO_PATH.test(req.path) || BILL_PATH.test(req.path) || BRAND_PATH.test(req.path) || BLOG_PATH.test(req.path)) photoJson(req, res, next);
+    if (PHOTO_PATH.test(req.path) || BILL_PATH.test(req.path) || BRAND_PATH.test(req.path) || BLOG_PATH.test(req.path) || ROWS_PATH.test(req.path)) photoJson(req, res, next);
     else if (AI_BILL_PATH.test(req.path)) aiJson(req, res, next);
     else next();
   });
