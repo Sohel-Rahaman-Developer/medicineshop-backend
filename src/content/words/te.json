@@ -1190,5 +1190,10 @@
   "Import not found": "Import దొరకలేదు",
   "Amount with GST is less than the amount before GST": "GST తో మొత్తం GST ముందు మొత్తం కంటే తక్కువ",
   "Bill {billNumber} of {billDate} is already imported": "{billDate} నాటి bill {billNumber} ఇప్పటికే వచ్చింది",
-  "For what you sent us: {reason}. Your plan now runs till {end}.": "మీరు పంపిన దానికి: {reason}. మీ plan ఇప్పుడు {end} వరకు నడుస్తుంది."
+  "For what you sent us: {reason}. Your plan now runs till {end}.": "మీరు పంపిన దానికి: {reason}. మీ plan ఇప్పుడు {end} వరకు నడుస్తుంది.",
+  "This batch number is in your stock more than once — correct it in Quick entry": "ఈ batch number మీ stock లో ఒకటి కంటే ఎక్కువ సార్లు ఉంది — దీన్ని Quick entry లో సరిచేయండి",
+  "This product has more than one stock entry without a batch number — correct it in Quick entry": "ఈ product కి batch number లేని stock entry లు ఒకటి కంటే ఎక్కువ ఉన్నాయి — దీన్ని Quick entry లో సరిచేయండి",
+  "Not in your stock yet — it will be added as new stock": "ఇది ఇంకా మీ stock లో లేదు — దీన్ని కొత్త stock గా జోడిస్తాం",
+  "This batch is on an earlier row too": "ఈ batch ముందటి row లో కూడా ఉంది",
+  "Same as your stock — nothing to change": "మీ stock లాగానే ఉంది — మార్చడానికి ఏమీ లేదు"
 }

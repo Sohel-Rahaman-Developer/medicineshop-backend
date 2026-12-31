@@ -61,7 +61,7 @@ export const gridSaveSchema = z
 export type GridSave = z.infer<typeof gridSaveSchema>;
 
 /** Only stock typed in by hand and not touched since (one OPENING move, nothing sold or moved; a rack move counts no stock) can be put right in place. */
-const LOCKED_WHY = 'Stock has been sold or moved from this batch — change it with an adjustment';
+export const LOCKED_WHY = 'Stock has been sold or moved from this batch — change it with an adjustment';
 
 /** The shop's products with their batches in stock, a page at a time, for the edit grid. */
 export async function gridRows(t: TenantContext, q: GridQuery) {
@@ -170,71 +170,79 @@ export async function saveGrid(t: TenantContext, actor: Actor, input: GridSave, 
     }
     const products = saving.length;
 
-    const ids = input.batches.map((x) => x.id);
-    const rows = new Map((ids.length ? await BatchModel.find({ shopId: t.shopId, _id: { $in: ids } }).session(session) : []).map((b) => [String(b._id), b]));
-    const ledger = new Map<string, Awaited<ReturnType<typeof openMoves>>>();
-    for (const m of ids.length ? await openMoves(t.shopId, ids, session) : []) ledger.set(String(m.batchId), [...(ledger.get(String(m.batchId)) ?? []), m]);
-    const productIds = [...rows.values()].map((b) => b.productId);
-    const owners = new Map((ids.length ? await ProductModel.find({ shopId: t.shopId, _id: { $in: productIds } }).select('name units noExpiry lastMrp').session(session).lean() : []).map((p) => [String(p._id), p]));
-    // Their other batches, so a corrected number can't land on one already in stock; kept up to date as rows are worked out.
-    const inStock = new Map<string, { productId: Types.ObjectId; batchNumberUpper: string; expiryDate: Date }>((ids.length ? await BatchModel.find({ shopId: t.shopId, productId: { $in: productIds } }).select('productId batchNumberUpper expiryDate').session(session).lean() : []).map((b) => [String(b._id), b]));
-    const fixed: NonNullable<ReturnType<typeof rows.get>>[] = [];
-    const moved: Awaited<ReturnType<typeof openMoves>> = [];
-    const mrps: { id: Types.ObjectId; mrp: number }[] = [];
-    for (const [i, x] of input.batches.entries()) {
-      const at = `body.batches.${String(i)}`;
-      const b = rows.get(x.id);
-      if (!b) throw fail(`${at}.batchNumber`, 'Batch not found');
-      const moves = ledger.get(x.id) ?? [];
-      const opening = moves[0];
-      if (b.source !== 'opening' || b.status !== 'active' || b.quantity !== b.initialQuantity || moves.length !== 1 || opening?.type !== 'OPENING') throw fail(`${at}.batchNumber`, LOCKED_WHY);
-      const p = owners.get(String(b.productId));
-      if (!p) throw AppError.internal();
-      const units = p.units as Units;
-      const pack = salePack(units);
-      const next = {
-        batchNumber: x.batchNumber?.toUpperCase() ?? b.batchNumber,
-        expiryDate: p.noExpiry || !x.expiry ? b.expiryDate : x.expiry,
-        quantity: x.quantity ?? b.quantity,
-        mrp: x.mrp ?? b.mrp,
-        purchaseRate: x.purchaseRate ?? b.purchaseRate,
-      };
-      if (x.quantity !== undefined && x.quantity % pack !== 0 && !units.allowLooseSale) throw fail(`${at}.quantity`, `Quantity must be whole ${units.sale.toLowerCase()}s`);
-      const notes: string[] = [];
-      if (next.batchNumber !== b.batchNumber) notes.push(`batch ${b.batchNumber} → ${next.batchNumber}`);
-      if (next.expiryDate.getTime() !== b.expiryDate.getTime()) notes.push('expiry changed');
-      if (next.quantity !== b.quantity) notes.push(`quantity ${fromBase(b.quantity, units)} → ${fromBase(next.quantity, units)}`);
-      if (next.mrp !== b.mrp) notes.push(`MRP ${inr(b.mrp)} → ${inr(next.mrp)}`);
-      if (next.purchaseRate !== b.purchaseRate) notes.push(`rate ${inr(b.purchaseRate)} → ${inr(next.purchaseRate)}`);
-      if (!notes.length) continue;
-      if (next.batchNumber !== b.batchNumber || next.expiryDate.getTime() !== b.expiryDate.getTime()) {
-        const upper = next.batchNumber.toUpperCase();
-        const clash = [...inStock].some(([id, o]) => id !== x.id && o.productId.equals(b.productId) && o.batchNumberUpper === upper && o.expiryDate.getTime() === next.expiryDate.getTime());
-        if (clash) throw fail(`${at}.batchNumber`, `Batch ${next.batchNumber} with this expiry is already in stock`);
-      }
-      const cost = rhu(next.purchaseRate, pack);
-      const oldMrp = b.mrp;
-      b.set({ ...next, batchNumberUpper: next.batchNumber.toUpperCase(), initialQuantity: next.quantity, costPerBaseUnit: cost });
-      inStock.set(x.id, { productId: b.productId, batchNumberUpper: b.batchNumberUpper, expiryDate: b.expiryDate });
-      fixed.push(b);
-      opening.set({ quantity: next.quantity, balanceAfter: opening.balanceBefore + next.quantity, costPerBaseUnit: cost, refNumber: next.batchNumber });
-      moved.push(opening);
-      if (p.lastMrp === oldMrp && next.mrp !== oldMrp) {
-        p.lastMrp = next.mrp;
-        mrps.push({ id: b.productId, mrp: next.mrp });
-      }
-      logs.push({ shopId: t.shopId, userId: actor.id, userName: actor.name, action: 'update', module: 'stock', entityId: String(b._id), entityName: `${p.name} · ${next.batchNumber}`, text: `${actor.name} corrected opening stock of ${p.name} (edit grid): ${notes.join(' · ')}`, ip });
-      touched.add(String(b.productId));
-    }
-    if (fixed.length) {
-      await BatchModel.bulkSave(fixed, { session });
-      await MovementModel.bulkSave(moved, { session });
-    }
+    const fixedN = await correctBatches(t, actor, input.batches, session, { via: 'edit grid', at: (i) => `body.batches.${String(i)}`, ip }, logs, touched);
     // After the fixes, so a rack move's balance is the corrected quantity.
     const shelved = await followRack(t.shopId, shelves, actor, session, now);
-    if (mrps.length) await ProductModel.bulkWrite(mrps.map((m) => ({ updateOne: { filter: { shopId: t.shopId, _id: m.id }, update: { $set: { lastMrp: m.mrp } } } })), { session });
     await auditMany(logs, session);
     await refreshRollups(t.shopId, [...touched].map((id) => new Types.ObjectId(id)), session, now);
-    return { products, batches: fixed.length, moved: shelved };
+    return { products, batches: fixedN, moved: shelved };
   });
+}
+
+export type BatchEdit = GridSave['batches'][number];
+
+/** Hand-typed stock nothing has touched yet, put right in place (Quick entry and the Excel import's "Correct my stock"). */
+export async function correctBatches(t: TenantContext, actor: Actor, edits: BatchEdit[], session: ClientSession, opts: { via: string; at: (i: number) => string; ip?: string }, logs: AuditEntry[], touched: Set<string>): Promise<number> {
+  const ids = edits.map((x) => x.id);
+  const rows = new Map((ids.length ? await BatchModel.find({ shopId: t.shopId, _id: { $in: ids } }).session(session) : []).map((b) => [String(b._id), b]));
+  const ledger = new Map<string, Awaited<ReturnType<typeof openMoves>>>();
+  for (const m of ids.length ? await openMoves(t.shopId, ids, session) : []) ledger.set(String(m.batchId), [...(ledger.get(String(m.batchId)) ?? []), m]);
+  const productIds = [...rows.values()].map((b) => b.productId);
+  const owners = new Map((ids.length ? await ProductModel.find({ shopId: t.shopId, _id: { $in: productIds } }).select('name units noExpiry lastMrp').session(session).lean() : []).map((p) => [String(p._id), p]));
+  // Their other batches, so a corrected number can't land on one already in stock; kept up to date as rows are worked out.
+  const inStock = new Map<string, { productId: Types.ObjectId; batchNumberUpper: string; expiryDate: Date }>((ids.length ? await BatchModel.find({ shopId: t.shopId, productId: { $in: productIds } }).select('productId batchNumberUpper expiryDate').session(session).lean() : []).map((b) => [String(b._id), b]));
+  const fixed: NonNullable<ReturnType<typeof rows.get>>[] = [];
+  const moved: Awaited<ReturnType<typeof openMoves>> = [];
+  const mrps: { id: Types.ObjectId; mrp: number }[] = [];
+  for (const [i, x] of edits.entries()) {
+    const at = opts.at(i);
+    const b = rows.get(x.id);
+    if (!b) throw fail(`${at}.batchNumber`, 'Batch not found');
+    const moves = ledger.get(x.id) ?? [];
+    const opening = moves[0];
+    if (b.source !== 'opening' || b.status !== 'active' || b.quantity !== b.initialQuantity || moves.length !== 1 || opening?.type !== 'OPENING') throw fail(`${at}.batchNumber`, LOCKED_WHY);
+    const p = owners.get(String(b.productId));
+    if (!p) throw AppError.internal();
+    const units = p.units as Units;
+    const pack = salePack(units);
+    const next = {
+      batchNumber: x.batchNumber?.toUpperCase() ?? b.batchNumber,
+      expiryDate: p.noExpiry || !x.expiry ? b.expiryDate : x.expiry,
+      quantity: x.quantity ?? b.quantity,
+      mrp: x.mrp ?? b.mrp,
+      purchaseRate: x.purchaseRate ?? b.purchaseRate,
+    };
+    if (x.quantity !== undefined && x.quantity % pack !== 0 && !units.allowLooseSale) throw fail(`${at}.quantity`, `Quantity must be whole ${units.sale.toLowerCase()}s`);
+    const notes: string[] = [];
+    if (next.batchNumber !== b.batchNumber) notes.push(`batch ${b.batchNumber} → ${next.batchNumber}`);
+    if (next.expiryDate.getTime() !== b.expiryDate.getTime()) notes.push('expiry changed');
+    if (next.quantity !== b.quantity) notes.push(`quantity ${fromBase(b.quantity, units)} → ${fromBase(next.quantity, units)}`);
+    if (next.mrp !== b.mrp) notes.push(`MRP ${inr(b.mrp)} → ${inr(next.mrp)}`);
+    if (next.purchaseRate !== b.purchaseRate) notes.push(`rate ${inr(b.purchaseRate)} → ${inr(next.purchaseRate)}`);
+    if (!notes.length) continue;
+    if (next.batchNumber !== b.batchNumber || next.expiryDate.getTime() !== b.expiryDate.getTime()) {
+      const upper = next.batchNumber.toUpperCase();
+      const clash = [...inStock].some(([id, o]) => id !== x.id && o.productId.equals(b.productId) && o.batchNumberUpper === upper && o.expiryDate.getTime() === next.expiryDate.getTime());
+      if (clash) throw fail(`${at}.batchNumber`, `Batch ${next.batchNumber} with this expiry is already in stock`);
+    }
+    const cost = rhu(next.purchaseRate, pack);
+    const oldMrp = b.mrp;
+    b.set({ ...next, batchNumberUpper: next.batchNumber.toUpperCase(), initialQuantity: next.quantity, costPerBaseUnit: cost });
+    inStock.set(x.id, { productId: b.productId, batchNumberUpper: b.batchNumberUpper, expiryDate: b.expiryDate });
+    fixed.push(b);
+    opening.set({ quantity: next.quantity, balanceAfter: opening.balanceBefore + next.quantity, costPerBaseUnit: cost, refNumber: next.batchNumber });
+    moved.push(opening);
+    if (p.lastMrp === oldMrp && next.mrp !== oldMrp) {
+      p.lastMrp = next.mrp;
+      mrps.push({ id: b.productId, mrp: next.mrp });
+    }
+    logs.push({ shopId: t.shopId, userId: actor.id, userName: actor.name, action: 'update', module: 'stock', entityId: String(b._id), entityName: `${p.name} · ${next.batchNumber}`, text: `${actor.name} corrected opening stock of ${p.name} (${opts.via}): ${notes.join(' · ')}`, ip: opts.ip });
+    touched.add(String(b.productId));
+  }
+  if (fixed.length) {
+    await BatchModel.bulkSave(fixed, { session });
+    await MovementModel.bulkSave(moved, { session });
+  }
+  if (mrps.length) await ProductModel.bulkWrite(mrps.map((m) => ({ updateOne: { filter: { shopId: t.shopId, _id: m.id }, update: { $set: { lastMrp: m.mrp } } } })), { session });
+  return fixed.length;
 }

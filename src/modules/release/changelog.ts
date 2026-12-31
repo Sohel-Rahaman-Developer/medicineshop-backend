@@ -12,6 +12,18 @@ export interface ReleaseNote {
 
 export const CHANGELOG: ReleaseNote[] = [
   {
+    version: '1.82.0',
+    date: '2026-12-31',
+    title: 'Correct your stock from the same Excel file',
+    shop: [
+      'Import Excel has two choices: Add stock (as before) and Correct my stock. Typed a wrong quantity, MRP, expiry or rate? Fix it in the same file and import it with Correct my stock — the batch already in stock takes the new numbers instead of adding to them, so nothing doubles.',
+      'Before you import, each row shows what changes, like “Quantity 20 STRIP → 25 STRIP · MRP ₹40.00 → ₹45.00”; a row the same as your stock says so and is left alone; a batch not in stock yet is added as new stock.',
+      'Only stock nothing has been sold or counted from can be corrected this way (as in Quick entry); a batch that has moved says to use an adjustment. Every change is in the audit log.',
+    ],
+    admin: [],
+    api: ['POST /products/import takes mode: add (default) | correct; rows carry changes [{ field, from, to }], summary.corrections, result.corrected.'],
+  },
+  {
     version: '1.81.0',
     date: '2026-12-31',
     title: 'Admin sees every shop’s imports: worked or stuck, and the message the shop saw',

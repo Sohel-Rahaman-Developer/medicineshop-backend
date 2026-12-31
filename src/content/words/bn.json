@@ -1190,5 +1190,10 @@
   "Import not found": "ইমপোর্ট পাওয়া যায়নি",
   "Amount with GST is less than the amount before GST": "GST সহ অঙ্ক GST-এর আগের অঙ্কের চেয়ে কম",
   "Bill {billNumber} of {billDate} is already imported": "{billDate}-এর বিল {billNumber} আগেই আনা হয়েছে",
-  "For what you sent us: {reason}. Your plan now runs till {end}.": "আপনি যা পাঠিয়েছেন তার জন্য: {reason}। আপনার প্ল্যান এখন {end} পর্যন্ত চলবে।"
+  "For what you sent us: {reason}. Your plan now runs till {end}.": "আপনি যা পাঠিয়েছেন তার জন্য: {reason}। আপনার প্ল্যান এখন {end} পর্যন্ত চলবে।",
+  "This batch number is in your stock more than once — correct it in Quick entry": "এই batch number আপনার stock-এ একাধিকবার আছে — এটা Quick entry-তে ঠিক করুন",
+  "This product has more than one stock entry without a batch number — correct it in Quick entry": "এই product-এর batch number ছাড়া একাধিক stock entry আছে — এটা Quick entry-তে ঠিক করুন",
+  "Not in your stock yet — it will be added as new stock": "এটা এখনও আপনার stock-এ নেই — এটা নতুন stock হিসেবে যোগ হবে",
+  "This batch is on an earlier row too": "এই batch আগের কোনো row-তেও আছে",
+  "Same as your stock — nothing to change": "আপনার stock-এর মতোই — বদলানোর কিছু নেই"
 }

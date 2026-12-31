@@ -1190,5 +1190,10 @@
   "Import not found": "Import கிடைக்கவில்லை",
   "Amount with GST is less than the amount before GST": "GST உடனான தொகை GST-க்கு முந்தைய தொகையை விடக் குறைவு",
   "Bill {billNumber} of {billDate} is already imported": "{billDate} தேதியின் bill {billNumber} ஏற்கனவே வந்துவிட்டது",
-  "For what you sent us: {reason}. Your plan now runs till {end}.": "நீங்கள் அனுப்பியதற்காக: {reason}. உங்கள் plan இப்போது {end} வரை செல்லும்."
+  "For what you sent us: {reason}. Your plan now runs till {end}.": "நீங்கள் அனுப்பியதற்காக: {reason}. உங்கள் plan இப்போது {end} வரை செல்லும்.",
+  "This batch number is in your stock more than once — correct it in Quick entry": "இந்த batch number உங்கள் stock-இல் ஒன்றுக்கு மேல் உள்ளது — இதை Quick entry-இல் சரிசெய்யுங்கள்",
+  "This product has more than one stock entry without a batch number — correct it in Quick entry": "இந்த product-க்கு batch number இல்லாத stock entry ஒன்றுக்கு மேல் உள்ளது — இதை Quick entry-இல் சரிசெய்யுங்கள்",
+  "Not in your stock yet — it will be added as new stock": "இது இன்னும் உங்கள் stock-இல் இல்லை — இது புதிய stock ஆகச் சேர்க்கப்படும்",
+  "This batch is on an earlier row too": "இந்த batch முந்தைய row-இலும் உள்ளது",
+  "Same as your stock — nothing to change": "உங்கள் stock போலவே உள்ளது — மாற்ற எதுவும் இல்லை"
 }

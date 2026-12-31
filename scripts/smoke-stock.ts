@@ -552,6 +552,51 @@ async function main() {
   const gridClash = await owner.put('/products/grid', { products: [], batches: [{ id: az2?.id, batchNumber: '25443288', expiry: '2028-01' }] });
   check('a fix onto a batch already in stock → 422', gridClash.status === 422, code(gridClash));
 
+  section('18c. Excel import “Correct my stock” — the same file again replaces, never doubles (D133)');
+  const { AuditLogModel } = await import('../src/modules/audit/audit.model.js');
+  type FixRow = { row: number; errors: string[]; bad: string[][]; warnings: string[]; batch: string; changes: { field: string; from: string; to: string }[] };
+  type FixOut = { rows: FixRow[]; summary: { corrections: number; newProducts: number } };
+  const strip = { saleUnit: 'STRIP', baseUnit: 'TABLET', pack: '10', category: 'Tablet', gst: '5' };
+  const fixFirst = [
+    { name: 'Fix Me Tablet', ...strip, batch: 'FM1', expiry: '08/29', quantity: '10', mrp: '40', rate: '30', rack: 'R-7' },
+    { name: 'Fix Sold Tablet', ...strip, batch: 'FS1', expiry: '08/29', quantity: '5', mrp: '40', rate: '30', rack: 'R-7' },
+    { name: 'Fix Same Tablet', ...strip, batch: 'FX1', expiry: '08/29', quantity: '4', mrp: '40', rate: '30', rack: 'R-7' },
+    { name: 'Fix Toy Car', saleUnit: 'PIECE', baseUnit: 'PIECE', pack: '1', category: 'Device', schedule: 'NON_DRUG', gst: '18', hasExpiry: 'No', quantity: '3', mrp: '100', rate: '70' },
+  ];
+  check('fixFirst import, as the shop did it (add)', (await owner.post('/products/import', { clientRequestId: randomUUID(), dryRun: false, rows: fixFirst })).status === 200);
+  const fs1 = await BatchModel.findOne({ shopId: shop1, batchNumber: 'FS1' }).lean();
+  const soldOut = await owner.post('/stock/adjustments', { clientRequestId: randomUUID(), type: 'PHYSICAL_COUNT', reason: 'Count', lines: [{ batchId: String(fs1?._id), expected: 50, counted: 48 }] });
+  const fixed = [
+    { ...fixFirst[0], expiry: '09/29', quantity: '20', mrp: '45' },
+    { ...fixFirst[1], quantity: '6' },
+    fixFirst[2],
+    { ...fixFirst[3], quantity: '5' },
+    { ...fixFirst[0], batch: 'FM9', quantity: '2' },
+  ];
+  const fixDry = data<FixOut>(await owner.post('/products/import', { clientRequestId: randomUUID(), dryRun: true, mode: 'correct', rows: fixed }));
+  const [rFm1, rFs1, rFx1, rToy, rFm9] = fixDry.rows;
+  check('preview: FM1 shows quantity, MRP and expiry changes', JSON.stringify(rFm1?.changes) === JSON.stringify([{ field: 'quantity', from: '10 STRIP', to: '20 STRIP' }, { field: 'mrp', from: '₹40.00', to: '₹45.00' }, { field: 'expiry', from: 'Aug 2029', to: 'Sep 2029' }]) && rFm1?.errors.length === 0, JSON.stringify(rFm1));
+  check('preview: a batch counted after import is locked, on Quantity', soldOut.status === 201 && /adjustment/.test(rFs1?.errors[0] ?? '') && rFs1?.bad[0]?.[0] === 'quantity', JSON.stringify([code(soldOut), rFs1]));
+  check('preview: a row the same as stock says so, nothing to change', rFx1?.warnings.some((w) => w.startsWith('Same as your stock')) === true && !rFx1.changes.length && !rFx1.errors.length, JSON.stringify(rFx1));
+  check('preview: a no-batch device finds its LOT batch', rToy?.changes[0]?.field === 'quantity' && rToy.changes[0].to === '5 PIECE', JSON.stringify(rToy));
+  check('preview: a batch not in stock will be added, and says so', rFm9?.warnings.some((w) => w.startsWith('Not in your stock yet')) === true && rFm9.batch === 'FM9', JSON.stringify(rFm9));
+  check('preview counts 2 corrections', fixDry.summary.corrections === 2, JSON.stringify(fixDry.summary));
+  const twice = data<FixOut>(await owner.post('/products/import', { clientRequestId: randomUUID(), dryRun: true, mode: 'correct', rows: [fixed[0], fixed[0]] }));
+  check('the same batch on two rows → the second is an error', !twice.rows[0]?.errors.length && twice.rows[1]?.errors[0] === 'This batch is on an earlier row too', JSON.stringify(twice.rows));
+  check('save with the locked row → 422, nothing changed', (await owner.post('/products/import', { clientRequestId: randomUUID(), dryRun: false, mode: 'correct', rows: fixed })).status === 422 && (await BatchModel.findOne({ shopId: shop1, batchNumber: 'FM1' }).lean())?.quantity === 100);
+  const keep = [fixed[0], fixed[2], fixed[3], fixed[4]];
+  const fixSave = await owner.post('/products/import', { clientRequestId: randomUUID(), dryRun: false, mode: 'correct', rows: keep });
+  const fm1 = await BatchModel.findOne({ shopId: shop1, batchNumber: 'FM1' }).lean();
+  const fm1Moves = await MovementModel.find({ shopId: shop1, batchId: fm1?._id, type: { $ne: 'RACK_MOVE' } }).lean();
+  check('saved: FM1 is 20 strips, MRP ₹45, Sep 2029; its opening move says 200 too', fixSave.status === 200 && fm1?.quantity === 200 && fm1.initialQuantity === 200 && fm1.mrp === 4500 && fm1.expiryDate.getTime() === monthEndIST(2029, 9).getTime() && fm1Moves.length === 1 && fm1Moves[0]?.quantity === 200 && fm1Moves[0].balanceAfter === 200, JSON.stringify([code(fixSave), fm1, fm1Moves]));
+  const fixMe = await ProductModel.findOne({ shopId: shop1, name: 'Fix Me Tablet' }).lean();
+  const toy = await BatchModel.find({ shopId: shop1, productId: (await ProductModel.findOne({ shopId: shop1, name: 'Fix Toy Car' }).lean())?._id }).lean();
+  check('the new batch FM9 was added; stock 200 + 20 tablets; the device is 5', fixMe?.stock.onHand === 220 && toy.length === 1 && toy[0]?.quantity === 5 && toy[0].batchNumber.startsWith('LOT-'), JSON.stringify([fixMe?.stock, toy.map((b) => [b.batchNumber, b.quantity])]));
+  check('the audit says what changed, from the Excel import', (await AuditLogModel.countDocuments({ shopId: shop1, module: 'stock', text: /corrected opening stock of Fix Me Tablet \(Excel import\): expiry changed · quantity 10 STRIP → 20 STRIP · MRP ₹40\.00 → ₹45\.00$/ })) === 1 && (await AuditLogModel.countDocuments({ shopId: shop1, entityName: 'Excel import', text: /2 batches corrected/ })) === 1);
+  const again2 = await owner.post('/products/import', { clientRequestId: randomUUID(), dryRun: false, mode: 'correct', rows: keep });
+  const fixMe2 = await ProductModel.findOne({ shopId: shop1, name: 'Fix Me Tablet' }).lean();
+  check('the same file again in correct mode → nothing doubles, no new batch', again2.status === 200 && fixMe2?.stock.onHand === 220 && (await BatchModel.countDocuments({ shopId: shop1, productId: fixMe2._id })) === 2, JSON.stringify([code(again2), fixMe2?.stock]));
+
   section('19. Fast product screens, and a new product set up like the last one');
   const queries = (r: Res) => Number(/db;dur=[\d.]+;desc="(\d+) queries"/.exec(r.headers.get('server-timing') ?? '')?.[1] ?? 999);
   const bulk = Array.from({ length: 40 }, (_, i) => ({ name: `Speed Tab ${String(i + 1)}`, saleUnit: 'STRIP', baseUnit: 'TABLET', pack: '10', category: 'Tablet', gst: '5', batch: `SP${String(i)}`, expiry: '08/29', quantity: '5', mrp: '40', rate: '30' }));

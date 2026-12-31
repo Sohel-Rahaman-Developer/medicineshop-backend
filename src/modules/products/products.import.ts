@@ -6,9 +6,9 @@ import { AppError } from '../../core/errors';
 import { once } from '../../core/idempotency';
 import type { TenantContext } from '../../core/middleware/tenant';
 import { clientRequestId } from '../../core/zod';
-import { istYmd, monthEndIST } from '../../utils/date';
-import { ALL_UNITS, UNITS, UNIT_TYPES, salePack as packOf, toUnits, unitsProblem, type UnitType, type Units, type UnitsInput } from '../../utils/units';
-import { audit, auditMany } from '../audit/audit.model';
+import { istYmd, monthEndIST, monthLabel } from '../../utils/date';
+import { ALL_UNITS, UNITS, UNIT_TYPES, fromBase, salePack as packOf, toUnits, unitsProblem, type UnitType, type Units, type UnitsInput } from '../../utils/units';
+import { type AuditEntry, audit, auditMany } from '../audit/audit.model';
 import { CategoryModel, categoryKey } from '../categories/category.model';
 import { RackModel } from '../racks/rack.model';
 import { ShopModel } from '../shops/shop.model';
@@ -16,10 +16,13 @@ import { lotOf } from '../stock/stock.domain';
 import { openingOf, receiveBatches } from '../stock/stock.service';
 import { ensureRacks, refreshRollups } from '../stock/stock.ledger';
 import type { Actor } from '../user/actor';
+import { BatchModel } from '../stock/batch.model';
+import { MovementModel } from '../stock/movement.model';
 import { ProductModel, SCHEDULE_TYPES } from './product.model';
+import { LOCKED_WHY, correctBatches, type BatchEdit } from './products.grid';
 import { inr } from '../../utils/money';
 import { ratesOf } from '../tax/tax.service';
-import { duplicateOf, saltKeyOf, searchKeyOf, sellChange } from './products.service';
+import { duplicateOf, saltKeyOf, searchKeyOf, seesCost, sellChange } from './products.service';
 import { TEXT_MAX } from './products.validation';
 
 // Long text is a row error (TEXT_MAX) so the rest of the file still shows; this cap only stops junk.
@@ -34,7 +37,8 @@ const rowSchema = z
   .strict();
 
 export const importSchema = z
-  .object({ clientRequestId, dryRun: z.boolean(), rows: z.array(rowSchema).min(1, 'The file has no rows').max(200, 'Send at most 200 rows at a time') })
+  // correct: a row whose batch is already in stock (hand-typed, untouched) replaces its numbers instead of adding to them.
+  .object({ clientRequestId, dryRun: z.boolean(), mode: z.enum(['add', 'correct']).default('add'), rows: z.array(rowSchema).min(1, 'The file has no rows').max(200, 'Send at most 200 rows at a time') })
   .strict();
 export type ImportInput = z.infer<typeof importSchema>;
 type Row = z.infer<typeof rowSchema>;
@@ -85,13 +89,19 @@ interface Plan {
   sellPrice?: number;
   /** null: a product-only row — stock comes later (Add stock or a purchase). */
   stock: { batchNumber: string; expiry: Date; quantity: number; mrp: number; minPrice: number | null; purchaseRate: number; rack: string } | null;
+  /** Correct mode: the batch in stock this row puts right. */
+  fix?: BatchEdit;
+  changes: { field: 'quantity' | 'mrp' | 'expiry' | 'rate'; from: string; to: string }[];
   quantityLabel: string;
   errors: string[];
   bad: string[][];
   warnings: string[];
 }
 
-async function plan(t: TenantContext, rows: Row[], session?: ClientSession): Promise<Plan[]> {
+type Mode = ImportInput['mode'];
+const LOT = 'LOT-';
+
+async function plan(t: TenantContext, rows: Row[], mode: Mode, session?: ClientSession): Promise<Plan[]> {
   const shop = await ShopModel.findById(t.shopId).select('settings.tax.defaultGstRate').lean();
   const defaultGst = shop?.settings.tax?.defaultGstRate ?? 5;
   const rates = (await ratesOf(t, session)).map((r) => r.rate);
@@ -104,6 +114,12 @@ async function plan(t: TenantContext, rows: Row[], session?: ClientSession): Pro
   const codes = rows.filter((r) => r.barcode && !byName.has(r.name.toLowerCase())).map((r) => r.barcode);
   const takenCodes = new Set((await ProductModel.find({ shopId: t.shopId, barcode: { $in: codes } }).select('barcode').session(session ?? null).lean()).map((p) => p.barcode));
   const newUnits = new Map<string, string>();
+  // Correct mode: the batches of the products named, and how many stock moves each has had (one read each).
+  const knownIds = mode === 'correct' ? existing.map((p) => p._id) : [];
+  const stockOf = knownIds.length ? await BatchModel.find({ shopId: t.shopId, productId: { $in: knownIds }, status: { $ne: 'returned' } }).select('productId batchNumber batchNumberUpper expiryDate quantity initialQuantity mrp purchaseRate source status').session(session ?? null).lean() : [];
+  const moveCount = new Map((stockOf.length ? await MovementModel.aggregate<{ _id: Types.ObjectId; n: number }>([{ $match: { shopId: t.shopId, batchId: { $in: stockOf.map((b) => b._id) }, type: { $ne: 'RACK_MOVE' } } }, { $group: { _id: '$batchId', n: { $sum: 1 } } }]).session(session ?? null) : []).map((m) => [String(m._id), m.n]));
+  const cost = seesCost(t);
+  const usedBatches = new Set<string>();
 
   return rows.map((r, i) => {
     const errors: string[] = [];
@@ -186,7 +202,7 @@ async function plan(t: TenantContext, rows: Row[], session?: ClientSession): Pro
       // A product you have with nothing new (an exported list sent back) is skipped, not an error.
       if (known && !sellPrice) warnings.push('Already in your products and nothing new on this row — skipped. Fill batch, quantity, MRP and rate to add stock, or a sell price to change it');
       const label = known && sellPrice ? `Sell price ${inr(sellPrice)}` : '—';
-      return { row: i + 1, name: r.name, product: known ? 'existing' : 'new', productId: known?._id, draft, sellPrice, stock: null, quantityLabel: label, errors, bad, warnings } satisfies Plan;
+      return { row: i + 1, name: r.name, product: known ? 'existing' : 'new', productId: known?._id, draft, sellPrice, stock: null, changes: [], quantityLabel: label, errors, bad, warnings } satisfies Plan;
     }
     if (r.batch && !/^[A-Za-z0-9/-]{1,20}$/.test(r.batch)) fail(['batch'], 'Batch number: letters, numbers, / and - only');
     const parsed = r.expiry ? parseExpiry(r.expiry) : undefined;
@@ -214,6 +230,44 @@ async function plan(t: TenantContext, rows: Row[], session?: ClientSession): Pro
     if (r.rack && !/^[A-Za-z0-9][A-Za-z0-9-]{0,11}$/.test(r.rack)) fail(['rack'], 'Rack: letters, numbers and dashes, like A-2-1');
     const quantity = qty * salePack;
     if (quantity > MAX_QTY) fail(['quantity'], 'Quantity is too large');
+    const stock = { batchNumber: 'field' in lot ? r.batch : lot.batchNumber, expiry: expiry ?? new Date(0), quantity, mrp: mrp ?? 0, minPrice, purchaseRate: rate ?? 0, rack: r.rack.toUpperCase() };
+    const quantityLabel = `${String(qty)} ${saleName}`;
+    const base = { row: i + 1, name: r.name, product: known ? ('existing' as const) : ('new' as const), productId: known?._id, draft, sellPrice, quantityLabel, errors, bad, warnings };
+
+    if (mode === 'correct' && known && !errors.length) {
+      const mine = stockOf.filter((b) => b.productId.equals(known._id));
+      const upper = r.batch.toUpperCase();
+      const same = r.batch ? mine.filter((b) => b.batchNumberUpper === upper) : mine.filter((b) => b.batchNumberUpper.startsWith(LOT));
+      const exact = noExpiry ? undefined : same.find((b) => b.expiryDate.getTime() === stock.expiry.getTime());
+      const b = exact ?? (same.length === 1 ? same[0] : undefined);
+      if (!b && same.length > 1) {
+        fail(['batch'], r.batch ? 'This batch number is in your stock more than once — correct it in Quick entry' : 'This product has more than one stock entry without a batch number — correct it in Quick entry');
+        return { ...base, stock: null, changes: [] };
+      }
+      if (!b) {
+        warnings.push('Not in your stock yet — it will be added as new stock');
+        return { ...base, stock, changes: [] };
+      }
+      const untouched = b.source === 'opening' && b.status === 'active' && b.quantity === b.initialQuantity && moveCount.get(String(b._id)) === 1;
+      if (!untouched) fail(['quantity'], LOCKED_WHY);
+      else if (!cost) fail(['quantity'], 'Only people who see costs can correct a batch');
+      else if (usedBatches.has(String(b._id))) fail(['batch'], 'This batch is on an earlier row too');
+      if (errors.length) return { ...base, stock: null, changes: [] };
+      usedBatches.add(String(b._id));
+      const u = known.units as Units;
+      const rateGiven = Boolean(r.rate || r.rateWithGst);
+      const changes: Plan['changes'] = [];
+      if (quantity !== b.quantity) changes.push({ field: 'quantity', from: fromBase(b.quantity, u), to: fromBase(quantity, u) });
+      if (stock.mrp !== b.mrp) changes.push({ field: 'mrp', from: inr(b.mrp), to: inr(stock.mrp) });
+      if (!noExpiry && stock.expiry.getTime() !== b.expiryDate.getTime()) changes.push({ field: 'expiry', from: monthLabel(b.expiryDate), to: monthLabel(stock.expiry) });
+      if (rateGiven && stock.purchaseRate !== b.purchaseRate) changes.push({ field: 'rate', from: inr(b.purchaseRate), to: inr(stock.purchaseRate) });
+      if (!changes.length) {
+        warnings.push('Same as your stock — nothing to change');
+        return { ...base, stock: null, changes };
+      }
+      const fix: BatchEdit = { id: String(b._id), quantity, mrp: stock.mrp, ...(noExpiry ? {} : { expiry: stock.expiry }), ...(rateGiven ? { purchaseRate: stock.purchaseRate } : {}) };
+      return { ...base, stock: null, fix, changes };
+    }
 
     return {
       row: i + 1,
@@ -222,8 +276,9 @@ async function plan(t: TenantContext, rows: Row[], session?: ClientSession): Pro
       productId: known?._id,
       draft,
       sellPrice,
-      stock: { batchNumber: 'field' in lot ? r.batch : lot.batchNumber, expiry: expiry ?? new Date(0), quantity, mrp: mrp ?? 0, minPrice, purchaseRate: rate ?? 0, rack: r.rack.toUpperCase() },
-      quantityLabel: `${String(qty)} ${saleName}`,
+      stock,
+      changes: [],
+      quantityLabel,
       errors,
       bad,
       warnings,
@@ -232,11 +287,12 @@ async function plan(t: TenantContext, rows: Row[], session?: ClientSession): Pro
 }
 
 const view = (p: Plan[]) => ({
-  rows: p.map(({ row, name, product, quantityLabel, errors, bad, warnings, stock }) => ({ row, name, product, batch: stock?.batchNumber ?? '', quantity: quantityLabel, errors, bad, warnings })),
+  rows: p.map(({ row, name, product, quantityLabel, errors, bad, warnings, stock, changes }) => ({ row, name, product, batch: stock?.batchNumber ?? '', quantity: quantityLabel, errors, bad, warnings, changes })),
   summary: {
     rows: p.length,
     errors: p.filter((x) => x.errors.length).length,
     newProducts: new Set(p.filter((x) => x.product === 'new').map((x) => x.name.toLowerCase())).size,
+    corrections: p.filter((x) => x.fix).length,
   },
 });
 
@@ -267,7 +323,7 @@ export async function importProgress(t: TenantContext, clientRequestId: string) 
 }
 
 export async function importRows(t: TenantContext, actor: Actor, input: ImportInput, ip?: string) {
-  const preview = await plan(t, input.rows);
+  const preview = await plan(t, input.rows, input.mode);
   if (input.dryRun) return { ...view(preview), saved: false };
   if (preview.some((p) => p.errors.length)) throw AppError.validation('Fix the rows with errors first', view(preview).rows.filter((r) => r.errors.length));
 
@@ -275,7 +331,7 @@ export async function importRows(t: TenantContext, actor: Actor, input: ImportIn
   const total = input.rows.length + 1;
   setProgress(tracking, 0, total);
   const { result } = await once(t.shopId, 'import', input.clientRequestId, async (session) => {
-    const rows = await plan(t, input.rows, session);
+    const rows = await plan(t, input.rows, input.mode, session);
     const now = new Date();
     // New products first: one for every row that names it.
     const fresh = [...new Map(rows.flatMap((r) => (!r.productId && r.draft ? [[r.name.toLowerCase(), r] as const] : [])).reverse()).values()].reverse();
@@ -316,13 +372,18 @@ export async function importRows(t: TenantContext, actor: Actor, input: ImportIn
       await ProductModel.bulkWrite(changes.map(({ p, sellPrice }) => ({ updateOne: { filter: { shopId: t.shopId, _id: p._id }, update: { $set: { sellPrice, sellPriceAt: now }, $inc: { version: 1 } } } })), { session });
       await auditMany(changes.map(({ p, change }) => ({ shopId: t.shopId, userId: actor.id, userName: actor.name, action: 'update' as const, module: 'products', entityId: String(p._id), entityName: p.name, text: `${actor.name} changed ${p.name}: ${change} (Excel import)`, ip })), session);
     }
+    const fixing = rows.filter((r) => r.fix);
+    const logs: AuditEntry[] = [];
+    const touched = new Set<string>();
+    const corrected = await correctBatches(t, actor, fixing.flatMap((r) => (r.fix ? [r.fix] : [])), session, { via: 'Excel import', at: (i) => `body.rows.${String((fixing[i]?.row ?? 1) - 1)}`, ip }, logs, touched);
+    await auditMany(logs, session);
     const receipts = rows.flatMap((r) => (r.stock ? [openingOf(productOf(r), { ...r.stock, mrpChoice: 'separate' })] : []));
     const merged = (await receiveBatches(t.shopId, receipts, actor, session, now)).filter((x) => x.how === 'merged').length;
     setProgress(tracking, rows.length, total);
-    await refreshRollups(t.shopId, [...new Map(receipts.map((x) => [String(x.p._id), x.p._id])).values()], session, now);
+    await refreshRollups(t.shopId, [...new Map([...receipts.map((x) => [String(x.p._id), x.p._id] as const), ...[...touched].map((id) => [id, new Types.ObjectId(id)] as const)]).values()], session, now);
     const stocked = rows.filter((r) => r.stock).length;
-    await audit({ shopId: t.shopId, userId: actor.id, userName: actor.name, action: 'create', module: 'stock', entityName: 'Excel import', text: `${actor.name} imported ${String(rows.length)} rows — ${String(created.size)} new products, ${String(stocked)} stock rows${priced ? `, ${String(priced)} sell prices changed` : ''}`, ip }, session);
-    return { rows: rows.length, newProducts: created.size, merged, stockRows: stocked, sellPrices: priced };
+    await audit({ shopId: t.shopId, userId: actor.id, userName: actor.name, action: 'create', module: 'stock', entityName: 'Excel import', text: `${actor.name} imported ${String(rows.length)} rows — ${String(created.size)} new products, ${String(stocked)} stock rows${corrected ? `, ${String(corrected)} batches corrected` : ''}${priced ? `, ${String(priced)} sell prices changed` : ''}`, ip }, session);
+    return { rows: rows.length, newProducts: created.size, merged, stockRows: stocked, corrected, sellPrices: priced };
   }).catch((err: unknown) => {
     dropProgress(tracking);
     throw err;
@@ -407,6 +468,7 @@ const HOW_TO: [column: string, needed: string, what: string][] = [
   ['Storage', 'No', 'Pick from the list: Normal · Cold (fridge 2–8°C, insulin) · Controlled (locked, Schedule X). Blank = Normal.'],
   ['Has expiry (Yes/No)', 'No', 'Pick Yes or No. No for things that never expire (BP monitor, thermometer): expiry is not asked. Blank = Yes.'],
   ['Stock columns all blank', '—', 'Adds the product only (see Pan 40). Add its stock later from the product screen or a purchase entry.'],
+  ['A wrong quantity, MRP, expiry or rate', '—', 'Already imported with a mistake? Fix it in this same file and import it again with “Correct my stock”: a batch already in stock takes the new numbers instead of adding to them. Importing again with “Add stock” would add the quantities twice.'],
 ];
 
 /** Columns Excel must keep as typed: 08/27 would turn into a date, a 13-digit barcode into 8.9E+12, HSN 0401 into 401. */
