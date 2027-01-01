@@ -10,6 +10,7 @@ import { TOKEN, publicPoints, publicShop } from '../loyalty/points-link';
 import { ShopModel } from '../shops/shop.model';
 import { logoBytes } from '../shops/shop-logo';
 import * as categories from '../categories/categories.service';
+import { OFF_TOKEN, setWishesByLink, wishesByLink } from '../admin/greetings';
 import { publicDomain } from '../owndomain/own-domain.service';
 import { publicAddress } from '../webaddress/web-address.service';
 
@@ -39,6 +40,15 @@ publicRouter.post('/category-requests/:token', validate({ params: linkToken, bod
   const b = req.body as { decision: 'approve' | 'reject'; reason: string };
   const out = await categories.decideByLink((req.params as { token: string }).token, b.decision, b.reason, req.ip);
   sent(res, out, b.decision === 'approve' ? `“${out.name}” added for every shop` : `“${out.name}” turned down`);
+}));
+
+/** The "turn them off" link in a festival wish; opening it changes nothing, the button does. */
+const wishToken = z.object({ token: z.string().regex(OFF_TOKEN, 'This link is not valid') }).strict();
+publicRouter.get('/wishes/:token', validate({ params: wishToken }), asyncHandler(async (req: Request, res: Response) => {
+  fetched(res, await wishesByLink((req.params as { token: string }).token));
+}));
+publicRouter.post('/wishes/:token', validate({ params: wishToken, body: z.object({ on: z.boolean() }).strict() }), asyncHandler(async (req: Request, res: Response) => {
+  fetched(res, await setWishesByLink((req.params as { token: string }).token, (req.body as { on: boolean }).on));
 }));
 
 publicRouter.get('/points/:token', validate({ params: z.object({ token: z.string().regex(TOKEN) }).strict() }), asyncHandler(async (req: Request, res: Response) => {

@@ -800,6 +800,7 @@
   "+ {more} more": "+ আরও {more}টা",
   "{now}: 1 bill · {total}": "{now}: 1টা বিল · {total}",
   "{now}: {length} bills · {total}": "{now}: {length}টা বিল · {total}",
+  "Don’t want festival wishes? Turn them off": "উৎসবের শুভেচ্ছা চান না? বন্ধ করুন",
   "Sent by {name} · this is an automatic email, replies are not read.": "{name} পাঠিয়েছে · এটা নিজে থেকে পাঠানো email, উত্তর পড়া হয় না।",
   "Double-tap the code to copy it": "Copy করতে code-এ দুবার tap করুন",
   "works for {minutes} minutes": "{minutes} মিনিট চলবে",

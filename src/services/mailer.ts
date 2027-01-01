@@ -24,6 +24,8 @@ function getTransporter(): Transporter | null {
 
 export interface MailInput {
   to: string;
+  /** The page that turns this kind of email off; mail apps show it as Unsubscribe. */
+  unsubscribe?: string;
   subject: string;
   html: string;
   text: string;
@@ -55,6 +57,7 @@ export async function sendMail(mail: MailInput): Promise<void> {
       subject: mail.subject,
       text: mail.text,
       html: mail.html,
+      ...(mail.unsubscribe ? { list: { unsubscribe: mail.unsubscribe } } : {}),
       ...(mail.attachments?.length ? { attachments: mail.attachments } : {}),
     });
   } catch (err) {

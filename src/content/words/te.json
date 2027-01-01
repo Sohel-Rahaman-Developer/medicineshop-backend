@@ -800,6 +800,7 @@
   "+ {more} more": "+ ఇంకా {more}",
   "{now}: 1 bill · {total}": "{now}: 1 బిల్లు · {total}",
   "{now}: {length} bills · {total}": "{now}: {length} బిల్లులు · {total}",
+  "Don’t want festival wishes? Turn them off": "పండుగ శుభాకాంక్షలు వద్దా? ఆపండి",
   "Sent by {name} · this is an automatic email, replies are not read.": "పంపినవారు {name} · ఇది ఆటోమేటిక్ email, సమాధానాలు చదవబడవు.",
   "Double-tap the code to copy it": "Copy చేయడానికి code పై రెండుసార్లు tap చేయండి",
   "works for {minutes} minutes": "{minutes} నిమిషాలు పనిచేస్తుంది",

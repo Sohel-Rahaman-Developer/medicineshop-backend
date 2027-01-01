@@ -1,6 +1,6 @@
 import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
-import { LANGS } from '../../core/lang';
+import { LANGS, type Lang } from '../../core/lang';
 import { asyncHandler } from '../../core/async-handler';
 import { validate } from '../../core/middleware/validate';
 import { fetched, sent } from '../../core/response';
@@ -16,6 +16,7 @@ import * as svc from './admin.service';
 import { platform } from './platform';
 import * as support from './support';
 import { importLogs, removeImportLogs } from './import-log';
+import * as wishes from './greetings';
 import { sendFilesZip } from '../attachments/files-zip';
 import { shopAuth, tenantOf } from '../../core/middleware/tenant';
 import { actorOf } from '../user/actor';
@@ -291,6 +292,14 @@ const importsQuery = z.object({ cursor: z.string().max(400).optional(), limit: z
 adminRouter.get('/imports', validate({ query: importsQuery }), asyncHandler(async (req: Request, res: Response) => { const q = req.query as unknown as { cursor?: string; limit: number; problems?: '1'; shopId?: string }; const r = await importLogs({ ...q, problems: q.problems === '1' }); fetched(res, r.items, r.meta); }));
 adminRouter.delete('/imports/:id', shopsRole, validate({ params: idParams }), asyncHandler(async (req: Request, res: Response) => { sent(res, await removeImportLogs(adminOf(req), { id: (req.params as { id: string }).id }, req.ip), 'Import record deleted'); }));
 adminRouter.delete('/shops/:id/imports', shopsRole, validate({ params: idParams }), asyncHandler(async (req: Request, res: Response) => { const r = await removeImportLogs(adminOf(req), { shopId: (req.params as { id: string }).id }, req.ip); sent(res, r, `${String(r.deleted)} import records deleted`); }));
+
+// Festival wishes to every shop owner: a test to yourself first, then all; a few a minute, and Stop holds back the rest.
+const wishText = z.object({ subject: z.string().trim().min(3, 'Write a subject').max(120), message: z.string().trim().min(10, 'Write the message').max(2000) }).strict();
+const wishBody = z.object({ festival: z.string().trim().min(2, 'Name the festival').max(60), emoji: z.string().trim().max(16).default(''), texts: z.object({ en: wishText, hi: wishText, bn: wishText, ta: wishText, te: wishText }).strict() }).strict();
+adminRouter.get('/greetings', asyncHandler(async (_req: Request, res: Response) => { fetched(res, await wishes.greetings()); }));
+adminRouter.post('/greetings/test', superOnly, validate({ body: wishBody.extend({ lang: z.enum(LANGS) }) }), asyncHandler(async (req: Request, res: Response) => { const { lang, ...b } = req.body as wishes.GreetingInput & { lang: Lang }; const r = await wishes.testGreeting(adminOf(req), b, lang); sent(res, r, `Test sent to ${r.to}`); }));
+adminRouter.post('/greetings', superOnly, validate({ body: wishBody }), asyncHandler(async (req: Request, res: Response) => { const r = await wishes.sendGreeting(adminOf(req), req.body as wishes.GreetingInput, req.ip); sent(res, r, `On its way to ${String(r.total)} shop owner${r.total === 1 ? '' : 's'}`); }));
+adminRouter.post('/greetings/:id/stop', superOnly, validate({ params: idParams }), asyncHandler(async (req: Request, res: Response) => { const r = await wishes.stopGreeting(adminOf(req), (req.params as { id: string }).id, req.ip); sent(res, r, `Stopped — ${String(r.stopped)} not sent`); }));
 
 // SANDBOX A16: support asks, the owner decides in the shop app, then read-only reports for the hours given.
 adminRouter.post('/shops/:id/support', shopsRole, validate({ params: idParams, body: z.object({ hours: z.union([z.literal(1), z.literal(4), z.literal(24)]), reason }).strict() }), asyncHandler(async (req: Request, res: Response) => { const b = req.body as { hours: number; reason: string }; sent(res, await support.request(adminOf(req), (req.params as { id: string }).id, b.hours, b.reason, req.ip), 'Request sent to the owner'); }));

@@ -29,6 +29,8 @@ const userSchema = new Schema(
     pinFails: { type: Number, default: 0 },
     /** The language chosen in the app (My account / Settings); emails follow it. Absent until chosen. */
     lang: { type: String, enum: [...LANGS] },
+    /** Turned festival wishes off from the link in one. */
+    noGreetings: { type: Boolean },
   },
   { timestamps: true, versionKey: false },
 );

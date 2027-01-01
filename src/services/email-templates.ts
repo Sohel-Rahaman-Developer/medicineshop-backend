@@ -389,6 +389,30 @@ ${r.link}`,
   };
 }
 
+/** A festival wish to a shop owner: the admin's words, and a way to stop wishes. */
+export function greetingEmail(r: { emoji: string; subject: string; message: string; offLink: string; lang: Lang }) {
+  const t = THEMES.shop;
+  const tr = words(r.lang);
+  const paras = r.message.split(/\n\s*\n/).map((x) => p(esc(x.trim()).replace(/\n/g, '<br>'))).join('');
+  const off = tr('Don’t want festival wishes? Turn them off');
+  return {
+    subject: r.subject.slice(0, 160),
+    html: shell({
+      theme: t,
+      lang: r.lang,
+      preheader: r.message.slice(0, 140),
+      title: r.subject,
+      body: `${r.emoji ? `<div style="margin:4px 0 22px;padding:26px 12px;border-radius:14px;background:${t.tint};text-align:center;font-size:54px;line-height:1.1">${esc(r.emoji)}</div>` : ''}${paras}`,
+      footer: `${esc(tr(`Sent by ${t.name} · this is an automatic email, replies are not read.`))}<br><a href="${esc(r.offLink)}" style="color:${C.muted}">${esc(off)}</a>`,
+    }),
+    text: `${r.subject}
+
+${r.message}
+
+${off}: ${r.offLink}`,
+  };
+}
+
 /** A shop asked for a new product category: one tap opens the page to approve it for every shop. */
 export function categoryRequestEmail(r: { name: string; shopName: string; userName: string; link: string; days?: number }) {
   const t = THEMES.admin;

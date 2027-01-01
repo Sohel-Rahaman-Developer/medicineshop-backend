@@ -800,6 +800,7 @@
   "+ {more} more": "+ இன்னும் {more}",
   "{now}: 1 bill · {total}": "{now}: 1 பில் · {total}",
   "{now}: {length} bills · {total}": "{now}: {length} பில்கள் · {total}",
+  "Don’t want festival wishes? Turn them off": "பண்டிகை வாழ்த்துகள் வேண்டாமா? நிறுத்துங்கள்",
   "Sent by {name} · this is an automatic email, replies are not read.": "அனுப்பியவர் {name} · இது தானியங்கி email, பதில்கள் படிக்கப்படுவதில்லை.",
   "Double-tap the code to copy it": "Copy செய்ய code-ஐ இரண்டு முறை tap செய்யுங்கள்",
   "works for {minutes} minutes": "{minutes} நிமிடங்கள் வேலை செய்யும்",

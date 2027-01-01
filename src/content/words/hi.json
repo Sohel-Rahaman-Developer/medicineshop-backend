@@ -800,6 +800,7 @@
   "+ {more} more": "+ {more} और",
   "{now}: 1 bill · {total}": "{now}: 1 बिल · {total}",
   "{now}: {length} bills · {total}": "{now}: {length} बिल · {total}",
+  "Don’t want festival wishes? Turn them off": "त्योहार की शुभकामनाएँ नहीं चाहिए? बंद कीजिए",
   "Sent by {name} · this is an automatic email, replies are not read.": "{name} ने भेजा · यह अपने आप भेजा गया email है, जवाब पढ़े नहीं जाते।",
   "Double-tap the code to copy it": "Copy करने के लिए code पर दो बार tap कीजिए",
   "works for {minutes} minutes": "{minutes} मिनट तक चलेगा",

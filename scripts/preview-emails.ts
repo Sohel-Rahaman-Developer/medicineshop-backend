@@ -1,13 +1,14 @@
 // Every email as an .html file to open in a browser: `npm run preview:emails -- <out dir>`.
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { adminOtpEmail, digestEmail, inviteEmail, otpEmail, sessionRevokedEmail, summaryEmail } from '../src/services/email-templates';
+import { adminOtpEmail, digestEmail, greetingEmail, inviteEmail, otpEmail, sessionRevokedEmail, summaryEmail } from '../src/services/email-templates';
 
 const out = process.argv[2] ?? '.';
 const mails: Record<string, { html: string }> = {
   'otp': otpEmail('482915', 10),
   'admin-otp': adminOtpEmail('730264', 10),
   'invite': inviteEmail({ shopName: 'Shri Ram Medical Store', roleName: 'Cashier', inviterName: 'Rohit Agarwal', appUrl: 'https://med.trackcloud.in' }),
+  'greeting': greetingEmail({ emoji: '🎉', subject: 'नव वर्ष की हार्दिक शुभकामनाएँ, Shri Ram Medical Store!', message: 'प्रिय Rohit Agarwal जी,\n\nआपको, आपके परिवार को और Shri Ram Medical Store के सभी साथियों को नव वर्ष की हार्दिक शुभकामनाएँ।\n\nशुभकामनाओं सहित,\nटीम MedBox24', offLink: 'https://medbox24.in/wishes/x', lang: 'hi' }),
   'security': sessionRevokedEmail('Chrome on Android · 49.37.12.8', new Date()),
   'digest': digestEmail('Shri Ram Medical Store', '3 alerts for today', [
     { head: '4 batches expire within 30 days', lines: ['₹2,840 at cost — return them to the supplier or sell first', 'Dolo 650 · DL2409 — 12 Oct', 'Pan 40 · PN771 — 19 Oct'], link: '/expiry' },

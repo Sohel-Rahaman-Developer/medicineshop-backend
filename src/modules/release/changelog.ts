@@ -12,6 +12,18 @@ export interface ReleaseNote {
 
 export const CHANGELOG: ReleaseNote[] = [
   {
+    version: '1.83.0',
+    date: '2027-01-01',
+    title: 'Festival wishes: one email to every shop owner, in their own language',
+    shop: [],
+    admin: [
+      'Festival wishes (under Shops): pick a festival or type your own, and the wish is ready in English, Hindi, Bengali, Tamil and Telugu. Change any word, send a test to yourself, then send it to every shop owner.',
+      'Each owner gets one email, in the language they chose, with their own and their shop’s name. The demo shop, suspended shops and owners who turned emails or wishes off are left out.',
+      'Wishes go 10 a minute and 200 a day at most, so sign-in codes are never held up. Stop holds back the ones not sent yet, and nobody gets the same festival’s wish twice in 30 days.',
+    ],
+    api: ['GET, POST /admin/greetings; POST /admin/greetings/test, /admin/greetings/:id/stop; GET, POST /public/wishes/:token turns wishes off or on without signing in.'],
+  },
+  {
     version: '1.82.0',
     date: '2026-12-31',
     title: 'Correct your stock from the same Excel file',
