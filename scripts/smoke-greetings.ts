@@ -87,6 +87,21 @@ async function main() {
   const got = await EmailJobModel.aggregate<{ _id: string; n: number }>([{ $match: { kind: 'greeting', status: 'sent', greetingId: { $in: await GreetingModel.find({ slug: 'diwali' }).distinct('_id') } } }, { $group: { _id: '$to', n: { $sum: 1 } } }]);
   check('nobody got Diwali twice', got.length === 2 && got.every((g) => g.n === 1), JSON.stringify(got));
 
+  section('3b. Who got it, by name');
+  const ny = (await overview()).sent.find((s) => s.festival === 'New Year')?.id ?? '';
+  interface Who { email: string; owner: string; shop: string; state: string; at: string | null; error: string }
+  const who = await help.get(`/admin/greetings/${ny}/people`);
+  check('both by name, shop and time sent', who.status === 200 && data<Who[]>(who).map((w) => `${w.owner}/${w.shop}/${w.state}`).sort().join() === 'Asha Sen/Asha Medical/sent,Hari Om/Hari Medical/sent' && data<Who[]>(who).every((w) => w.at), JSON.stringify(who.json));
+  const p1 = await root.get(`/admin/greetings/${ny}/people?limit=1`);
+  const next = (p1.json as { meta?: { nextCursor?: string } }).meta?.nextCursor ?? '';
+  const p2 = await root.get(`/admin/greetings/${ny}/people?limit=1&cursor=${next}`);
+  check('a page at a time, nobody twice', data<Who[]>(p1).length === 1 && data<Who[]>(p2).length === 1 && data<Who[]>(p1)[0]?.email !== data<Who[]>(p2)[0]?.email, code(p2));
+  await EmailJobModel.updateOne({ greetingId: ny, to: 'hari@wish.test' }, { $set: { status: 'failed', lastError: '550 no such mailbox' } });
+  const bad1 = data<Who[]>(await root.get(`/admin/greetings/${ny}/people?state=failed`));
+  check('failed only: that owner, with the reason', bad1.length === 1 && bad1[0]?.email === 'hari@wish.test' && bad1[0].error === '550 no such mailbox', JSON.stringify(bad1));
+  check('no admin session → 401', (await h.client().get(`/admin/greetings/${ny}/people`)).status === 401);
+  await EmailJobModel.updateOne({ greetingId: ny, to: 'hari@wish.test' }, { $set: { status: 'sent', lastError: '' } });
+
   section('4. The turn-off link');
   const token = offToken(String(asha?._id));
   check('the email carries that owner’s link', Boolean(q[0]?.text.includes(`/wishes/${token}`)) && q[0]?.unsubscribe?.endsWith(token) === true);

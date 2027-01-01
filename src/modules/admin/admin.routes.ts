@@ -299,6 +299,8 @@ const wishBody = z.object({ festival: z.string().trim().min(2, 'Name the festiva
 adminRouter.get('/greetings', asyncHandler(async (_req: Request, res: Response) => { fetched(res, await wishes.greetings()); }));
 adminRouter.post('/greetings/test', superOnly, validate({ body: wishBody.extend({ lang: z.enum(LANGS) }) }), asyncHandler(async (req: Request, res: Response) => { const { lang, ...b } = req.body as wishes.GreetingInput & { lang: Lang }; const r = await wishes.testGreeting(adminOf(req), b, lang); sent(res, r, `Test sent to ${r.to}`); }));
 adminRouter.post('/greetings', superOnly, validate({ body: wishBody }), asyncHandler(async (req: Request, res: Response) => { const r = await wishes.sendGreeting(adminOf(req), req.body as wishes.GreetingInput, req.ip); sent(res, r, `On its way to ${String(r.total)} shop owner${r.total === 1 ? '' : 's'}`); }));
+const wishPeople = z.object({ state: z.enum(wishes.WISH_STATES).optional(), cursor: z.string().max(400).optional(), limit: LIMIT }).strict();
+adminRouter.get('/greetings/:id/people', validate({ params: idParams, query: wishPeople }), asyncHandler(async (req: Request, res: Response) => { const r = await wishes.greetingPeople((req.params as { id: string }).id, req.query as unknown as Parameters<typeof wishes.greetingPeople>[1]); fetched(res, r.items, r.meta); }));
 adminRouter.post('/greetings/:id/stop', superOnly, validate({ params: idParams }), asyncHandler(async (req: Request, res: Response) => { const r = await wishes.stopGreeting(adminOf(req), (req.params as { id: string }).id, req.ip); sent(res, r, `Stopped — ${String(r.stopped)} not sent`); }));
 
 // SANDBOX A16: support asks, the owner decides in the shop app, then read-only reports for the hours given.

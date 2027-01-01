@@ -2,6 +2,7 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 import { Schema, Types, model } from 'mongoose';
 import { env } from '../../config/env';
 import { logger } from '../../config/logger';
+import { afterCursor, page, sortOf } from '../../core/cursor';
 import { AppError } from '../../core/errors';
 import { LANGS, type Lang } from '../../core/lang';
 import { greetingEmail } from '../../services/email-templates';
@@ -150,6 +151,31 @@ export async function greetings() {
       // Email jobs are kept 90 days; after that the total is all that is left.
       return { id: String(g._id), festival: g.festival, by: g.by, at: g.createdAt, total: g.total, waiting, failed, sent: g.total - waiting - failed, stoppedAt: g.stoppedAt ?? null, until: waiting ? (mine.find((c) => c._id.s === 'pending')?.last ?? null) : null };
     }),
+  };
+}
+
+export const WISH_STATES = ['sent', 'waiting', 'failed'] as const;
+const STATUSES = { sent: ['sent' as const], waiting: ['pending' as const, 'sending' as const], failed: ['failed' as const] };
+
+/** Who one wish went to, by name; the rows live as long as the email jobs do (90 days). */
+export async function greetingPeople(id: string, q: { state?: (typeof WISH_STATES)[number]; cursor?: string; limit: number }) {
+  const sort = { field: '_id', dir: 1 as const, unique: true };
+  const found = await EmailJobModel.find({ greetingId: new Types.ObjectId(id), ...(q.state ? { status: { $in: STATUSES[q.state] } } : {}), ...afterCursor(q.cursor, sort) })
+    .sort(sortOf(sort))
+    .limit(q.limit + 1)
+    .select('to status sentAt scheduledFor lastError')
+    .lean();
+  const { items, meta } = page(found, q.limit, (r) => String(r._id));
+  const users = await UserModel.find({ email: { $in: items.map((r) => r.to) } }).select('email name').lean();
+  const shops = await ShopModel.find({ ownerUserId: { $in: users.map((u) => u._id) } }).sort({ createdAt: 1 }).select('name ownerUserId').lean();
+  const byEmail = new Map(users.map((u) => [u.email, { name: u.name, shop: shops.find((s) => String(s.ownerUserId) === String(u._id)) }]));
+  return {
+    items: items.map((r) => {
+      const u = byEmail.get(r.to);
+      const state = r.status === 'sent' || r.status === 'failed' ? r.status : 'waiting';
+      return { id: String(r._id), email: r.to, owner: u?.name ?? '', shop: u?.shop?.name ?? '', shopId: u?.shop ? String(u.shop._id) : null, state, at: state === 'sent' ? (r.sentAt ?? null) : r.scheduledFor, error: state === 'failed' ? r.lastError : '' };
+    }),
+    meta,
   };
 }
 
